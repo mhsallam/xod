@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Threading;
 using System.Xml.Linq;
 using Xod.Engines.Serializers;
 using Xod.Helpers;
@@ -256,6 +257,7 @@ namespace Xod.Services
                 else if (!openOnly && type != null)
                 {
                     StatementChangesUnlocked();
+                    NoteMadeUnlocked(normalizedName);
                     XDocument doc = ItemWriterDelegate(type, normalizedName);
                     file = new XFile(doc, type, filePath, Password);
                     // A new database's file is on disk when the open returns, in every mode: the next open must find
@@ -323,6 +325,8 @@ namespace Xod.Services
         /// </summary>
         private void CacheFile(string name, XFile file, string filePath, FileCacheStatus status)
         {
+            // A file held under the name already is replaced, its cost with it: it stayed counted.
+            ForgetCachedFileUnlocked(name);
             long cost = EstimateCacheCost(file, filePath);
 
             while (cachedFiles.Count >= CACHE_SIZE
@@ -356,10 +360,25 @@ namespace Xod.Services
             if (file.Watched || file.Document == null)
                 return;
             file.Watched = true;
-            file.Document.Changed += (_, _) =>
+            // A statement's savepoint in memory notes each change, hints included, as its inverse (PLAN-098): a node's
+            // removal, value or name before it, its addition after. Outside such a statement the lock isn't taken: the
+            // field is set and cleared by the statement's thread, which is the only one that changes a cached document
+            // while it is set (every write statement holds the engine-wide write lock), so a change on another thread
+            // finds it null, and the statement's own changes find it set.
+            file.Document.Changing += (sender, e) =>
+            {
+                if (Volatile.Read(ref cacheSavepoint) == null)
+                    return;
+                lock (syncLock)
+                {
+                    NoteDocumentChangeUnlocked(file, sender, e, changing: true);
+                }
+            };
+            file.Document.Changed += (sender, e) =>
             {
                 lock (syncLock)
                 {
+                    NoteDocumentChangeUnlocked(file, sender, e, changing: false);
                     if (!file.HintChanging)
                         FilePendingUnlocked(file);
                 }
@@ -437,9 +456,19 @@ namespace Xod.Services
             if (oldestKey == null)
                 return false;
 
-            cachedFileBytes -= cachedFiles[oldestKey].CostBytes;
-            cachedFiles.Remove(oldestKey);
+            ForgetCachedFileUnlocked(oldestKey);
             return true;
+        }
+
+        // The one removal of a file from the cache of documents, its cost with it (CacheFile adds both). A delete removed
+        // the file without its cost, so the cache counted bytes it no longer held, and evicted sooner than it needed to.
+        private void ForgetCachedFileUnlocked(string name)
+        {
+            if (cachedFiles.TryGetValue(name, out var entry))
+            {
+                cachedFileBytes -= entry.CostBytes;
+                cachedFiles.Remove(name);
+            }
         }
 
         internal Type GetItemType(string referenceCode)
@@ -555,10 +584,7 @@ namespace Xod.Services
             {
                 if (cachedFiles.TryGetValue(normalizedName, out var item) &&
                     !dirtyBatchFiles.Contains(item.File) && !dirtyBufferedFiles.Contains(item.File))
-                {
-                    cachedFiles.Remove(normalizedName);
-                    cachedFileBytes -= item.CostBytes;
-                }
+                    ForgetCachedFileUnlocked(normalizedName);
                 return OpenFileOrCreate(normalizedName, type, openOnly: true);
             }
         }
@@ -626,23 +652,29 @@ namespace Xod.Services
         }
 
         /// <summary>
-        /// Refuses a write of a data file while this context's transaction is open. A transaction's files are written
-        /// by its commit alone (its batch is written once the transaction has completed, its deletes too: ISS-166), so before that nothing of it is on disk, and its rollback has nothing
-        /// to take back (XodTransaction.Rollback). Index files and the database file are outside every journal and
-        /// aren't asked.
+        /// Refuses a write or a delete of a data file on disk before its time: while this context's transaction is open,
+        /// and while a write statement whose savepoint is held in memory is under way (buffered mode, PLAN-098). A
+        /// transaction's files are written by its commit alone (its batch is written once the transaction has completed,
+        /// its deletes too: ISS-166), so before that nothing of it is on disk, and its rollback has nothing to take back
+        /// (XodTransaction.Rollback). A statement's files are written by the flush after it, so a failed statement has
+        /// only the cache to put back (<see cref="CacheSavepoint"/>). Index files and the database file are outside every
+        /// journal and aren't asked.
         /// </summary>
-        private void RefuseWriteInsideTransaction(string filePath)
+        private void RefuseEarlyWrite(string filePath)
         {
             if (IsIndex(filePath) || Helpers.DatabaseFiles.IsDatabaseFile(filePath))
                 return;
             if (HasActiveTransaction != null && HasActiveTransaction())
                 throw new InvalidOperationException("A write of '" + filePath + "' while its context's transaction is open: a transaction's " +
                     "files are written by its commit alone.");
+            if (cacheSavepoint != null)
+                throw new InvalidOperationException("A write of '" + filePath + "' in the middle of a write statement in buffered mode: " +
+                    "its files are written by the flush after it.");
         }
 
         private void FlushFileToDiskCore(XFile file)
         {
-            RefuseWriteInsideTransaction(file.Path);
+            RefuseEarlyWrite(file.Path);
             byte[] serializedBytes = storageSerializer.Serialize(file.Document);
             byte[] payloadBytes = FileKeys is { } keys
                 ? keys.Encrypt(serializedBytes)
@@ -696,7 +728,9 @@ namespace Xod.Services
 
             lock (syncLock)
             {
-                if (batchDepth > 0 && dirtyBatchFiles.Waits(pageFile))
+                // Inside a statement whose savepoint is held in memory (buffered mode) the page stays in the batch, which
+                // joins the buffer when it ends (EndBatch): nothing of the statement reaches the disk before it ends.
+                if (cacheSavepoint == null && batchDepth > 0 && dirtyBatchFiles.Waits(pageFile))
                 {
                     FlushFileToDisk(pageFile);
                     dirtyBatchFiles.Remove(pageFile);
@@ -852,6 +886,7 @@ namespace Xod.Services
             if (onDisk)
                 BeforeFileMutate?.Invoke(fullPath);
             StatementChangesUnlocked();
+            NoteDeletedUnlocked(normalizedName);
             bool inTransaction = HasActiveTransaction != null && HasActiveTransaction();
             if (onDisk && !(batchDepth > 0 && inTransaction) && File.Exists(fullPath))
             {
@@ -871,7 +906,7 @@ namespace Xod.Services
             dirtyBatchRawPages.Remove(normalizedName);
             dirtyBufferedRawPages.Remove(normalizedName);
             saved.Remove(normalizedName);
-            cachedFiles.Remove(normalizedName);
+            ForgetCachedFileUnlocked(normalizedName);
             cachedRawPages.Remove(normalizedName); // its bytes stay with it (RawPageCache)
             if (onDisk && File.Exists(fullPath))
             {
@@ -896,6 +931,7 @@ namespace Xod.Services
                 }
                 else
                 {
+                    RefuseEarlyWrite(fullPath);
                     FaultInjection.Step("file-deleting", file: normalizedName);
                     File.Delete(fullPath);
                     ChangedOnDisk(fullPath);

@@ -417,7 +417,7 @@ namespace Xod.Services
         {
             try
             {
-                // Nothing to put back on disk: the transaction wrote no data file (IOService.RefuseWriteInsideTransaction)
+                // Nothing to put back on disk: the transaction wrote no data file (IOService.RefuseEarlyWrite)
                 // and deleted none (its deletes wait for the commit, ISS-166); onRollback forgets them with its batch.
                 onRollback?.Invoke(() => { });
             }

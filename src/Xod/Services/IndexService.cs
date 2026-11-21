@@ -282,9 +282,9 @@ namespace Xod.Services
         // Set of types whose in-memory index has unpersisted changes
         private readonly HashSet<Type> dirtyTypes = new();
 
-        // ISS-125: the types whose index the write statement under way changed or saved, in direct mode (null outside
-        // one, and in a transaction or buffered mode, where nothing of it reaches the disk before a commit or a flush).
-        // A statement that fails drops them (ForgetStatement).
+        // ISS-125: the types whose index the write statement under way changed or saved, in every mode (null outside
+        // one). A statement that fails drops them (ForgetStatement), to be built again from the pages as the statement's
+        // savepoint left them (on disk in direct mode, in the cache otherwise: PLAN-098).
         private HashSet<Type> statementTouched;
 
         /// <summary>
@@ -310,7 +310,7 @@ namespace Xod.Services
             statementTouched?.Add(type);
         }
 
-        /// <summary>A write statement starts in direct mode (IOService.BeginStatement): its indexes are noted.</summary>
+        /// <summary>A write statement starts (XmlEngine.WriteStatement, with its savepoint): its indexes are noted.</summary>
         internal void BeginStatement()
         {
             lock (syncLock)

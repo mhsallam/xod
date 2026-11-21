@@ -143,6 +143,16 @@ namespace Xod
             }
         }
 
+        /// <summary>The row map is built again from the document when next needed: its nodes were put back by a statement
+        /// that failed (IOService's savepoint in memory), not through AddRow and RemoveRow.</summary>
+        public void ForgetRowMap()
+        {
+            lock (rowMapLock)
+            {
+                rowMap = null;
+            }
+        }
+
         public string GetFileCode()
         {
             if (!string.IsNullOrEmpty(Path))

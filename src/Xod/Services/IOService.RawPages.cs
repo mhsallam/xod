@@ -1396,6 +1396,7 @@ namespace Xod.Services
         {
             StatementChangesUnlocked();
             KeepRawPage(fullPath, rawPage, from);
+            NoteRawPageUnlocked(pageFileName, rawPage, from);
             if (batchDepth > 0)
             {
                 // The hook first, then the batch (FilePendingUnlocked says why).
@@ -1412,7 +1413,7 @@ namespace Xod.Services
         private void FlushRawPagesList(List<string> pageNames)
         {
             if (pageNames.Count > 0)
-                RefuseWriteInsideTransaction(Path.Combine(root, pageNames[0]));
+                RefuseEarlyWrite(Path.Combine(root, pageNames[0]));
             var items = new List<(string FullPath, RawPageBuffer Page)>(pageNames.Count);
             for (int i = 0; i < pageNames.Count; i++)
             {
@@ -1428,7 +1429,7 @@ namespace Xod.Services
             if (items.Count == 0)
                 return;
 
-            // No transaction is open here (RefuseWriteInsideTransaction above): a transaction's pages are written by
+            // No transaction is open here (RefuseEarlyWrite above): a transaction's pages are written by
             // its commit, once it is no longer active, in place like any other, its journal holding their before-images.
             Action<string> changed = ChangedOnDisk;
             if (items.Count < 4)

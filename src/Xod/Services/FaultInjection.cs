@@ -18,8 +18,8 @@ namespace Xod.Services
     /// <c>file-deleting</c>, before it. Password changes:
     /// <c>staged</c>, <c>committed</c>, <c>switching</c>, <c>switched</c>. Commits: <c>commit-written</c>
     /// (the batch's files written, not the indexes), <c>undo</c>. A failed statement's undo: <c>undo-file:n</c> (before
-    /// it puts back the nth file it changed, outside a transaction), <c>undo-statement:n</c> (once it has taken back n of
-    /// the rows it created, in a transaction or buffered mode). Opening: <c>open-checked</c> (the folder checked
+    /// it puts back the nth file it changed, in direct mode), <c>statement-restoring</c> (before it puts the cache back, in a
+    /// transaction or buffered mode). Opening: <c>open-checked</c> (the folder checked
     /// to hold one database, before the hold; a conversion's too), <c>creating</c> (a new database's file about
     /// to be written, the database held alone), <c>recover-restoring</c> (before a transaction journal's snapshot
     /// is written back). So a fault lands at an exact, repeatable point instead of a random one.</summary>

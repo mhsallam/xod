@@ -124,10 +124,10 @@ namespace Xod.Tests
 
         // A trigger's flush in the middle of a statement, after the statement chose a new page and before the page is
         // pending: the record stays (the review of TASK-104: the flush cleared it, so the page, written before its
-        // table and then left by the crash, survived every open).
+        // table and then left by the crash, survived every open). In direct mode: in buffered mode a trigger's flush is
+        // refused (PLAN-098, XodBufferedStatementTests), as it would write part of the statement.
         [Theory]
         [InlineData("Direct")]
-        [InlineData("Buffered")]
         public void A_trigger_s_flush_in_a_statement_keeps_the_record_of_the_page_it_chose(string durability)
         {
             string dir = Path.Combine(tempRoot, "trigger-" + durability);

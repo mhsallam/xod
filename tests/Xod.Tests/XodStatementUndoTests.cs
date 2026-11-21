@@ -240,8 +240,8 @@ namespace Xod.Tests
         // The same with buffered durability: the close of a context that writes nothing more writes nothing, so it
         // doesn't throw, and it lets go of everything (review of TASK-063: the close threw from the buffer's flush
         // and left the rest of the context undisposed). What was still buffered is dropped, as at a crash. The undo
-        // fails at its step: in buffered mode it changes nothing on disk (a page it empties is deleted by the flush,
-        // ISS-196), so a file held open no longer fails it.
+        // fails at its step: in buffered mode it puts the cache back and changes nothing on disk (PLAN-098), so a file
+        // held open doesn't fail it.
         [Fact]
         public void A_buffered_context_whose_undo_failed_closes_without_writing()
         {
@@ -261,13 +261,13 @@ namespace Xod.Tests
             };
             Xod.Services.FaultInjection.InProcess = step =>
             {
-                if (System.Threading.Thread.CurrentThread == thread && step == "undo-statement")
+                if (System.Threading.Thread.CurrentThread == thread && step == "statement-restoring")
                     throw new IOException("the undo failed");
             };
             try
             {
                 var e = Assert.ThrowsAny<XodException>(() => db.Insert(new UndoTag { Name = "refused" }));
-                Assert.Contains("couldn't all be removed", e.Message);
+                Assert.Contains("couldn't all be put back", e.Message);
             }
             finally
             {

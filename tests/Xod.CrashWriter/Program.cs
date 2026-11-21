@@ -442,8 +442,8 @@ public static class Program
             Environment.FailFast("killed before a commit");
         }
 
-        // ISS-091: a statement fails (its trigger throws), and taking its rows back fails too (a test sets
-        // XOD_FAIL_AT_STEP=undo-statement): the context refuses every later write until it is reopened.
+        // ISS-091: a statement fails (its trigger throws), and putting its files back fails too (a test sets
+        // XOD_FAIL_AT_STEP=undo-file:1): the context refuses every later write until it is reopened.
         if (mode == "undo-fails")
         {
             using var db = new XodContext(path, options: options);

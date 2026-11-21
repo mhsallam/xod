@@ -434,7 +434,6 @@ namespace Xod.Engines.Xml
                                 if (byKey != null && RowByItemCode(type, byKey.Value)?.Row == null)
                                 {
                                     byKey.Value = writeTrack.Code;
-                                    statementLog?.Linked.Add((effectivePropType, writeTrack.Parent.Code, type, writeTrack.Code));
                                     parentChanged = true;
                                     xChild = byKey;
                                 }
@@ -446,7 +445,6 @@ namespace Xod.Engines.Xml
                                 foreach (var childPrimProp in childPrimProps)
                                     xChild.Add(new XAttribute(childPrimProp.Key, EntryKeyText(childPrimProp.Value)));
                                 childrenElement.Add(xChild);
-                                statementLog?.Linked.Add((effectivePropType, writeTrack.Parent.Code, type, writeTrack.Code));
                                 parentChanged = true;
                             }
 

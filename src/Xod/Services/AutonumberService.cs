@@ -226,13 +226,13 @@ namespace Xod.Services
         }
 
         /// <summary>A drop: the table is gone, so its numbering starts again from the seed.</summary>
-        // ISS-178: while a write statement is under way in direct mode, the counters it cleared (a drop), with the highs
+        // ISS-178: while a write statement is under way, the counters it cleared (a drop), with the highs
         // they had, given back if it fails (UndoStatement); null when it cleared none. Clearing is the one change that
         // lowers a counter: every other raises it, and a failed statement leaves those raised (ISS-083).
         private bool inStatement;
         private Dictionary<(Type Type, string Property), decimal> statementCleared;
 
-        /// <summary>A write statement starts in direct mode (XmlEngine.WriteStatement, with its savepoint).</summary>
+        /// <summary>A write statement starts (XmlEngine.WriteStatement, with its savepoint).</summary>
         internal void BeginStatement()
         {
             lock (syncLock)

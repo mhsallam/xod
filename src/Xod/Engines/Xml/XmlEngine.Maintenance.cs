@@ -14,6 +14,7 @@ namespace Xod.Engines.Xml
             EnterExclusive();
             try
             {
+                RefuseFlushInsideStatementHeldInMemory("The statistics");
                 FlushToDisk();
                 var stats = new DatabaseStatistics
                 {
@@ -210,12 +211,27 @@ namespace Xod.Engines.Xml
             EnterExclusive();
             try
             {
+                RefuseFlushInsideStatementHeldInMemory("A flush");
                 FlushToDisk();
             }
             finally
             {
                 ExitExclusive();
             }
+        }
+
+        /// <summary>
+        /// A flush (and what flushes: the statistics, a cache clear) from inside one of this context's own writes (a
+        /// trigger), in buffered mode or a transaction, is refused before anything is done: it would write the files
+        /// of a statement not yet ended, which a failure after it couldn't take back (the statement's savepoint is held
+        /// in memory, IOService.CacheSavepoint, PLAN-098). Under the engine-wide write lock, a write under way is this
+        /// thread's own. In direct mode the statement's savepoint is on disk, and notes what such a flush writes.
+        /// </summary>
+        private void RefuseFlushInsideStatementHeldInMemory(string what)
+        {
+            if (globalWriteDepth > 0 && ioService.StatementHeldInMemory)
+                throw new InvalidOperationException(what + " can't be asked from inside one of the context's own writes (a trigger, " +
+                    "for example) in buffered mode or a transaction: it would write part of the write. Ask once the write has returned.");
         }
 
         /// <summary>
@@ -259,6 +275,7 @@ namespace Xod.Engines.Xml
             EnterExclusive();
             try
             {
+                RefuseFlushInsideStatementHeldInMemory("A cache clear");
                 bool inTransaction = activeTransaction != null && activeTransaction.IsActive;
                 if (!inTransaction)
                     FlushToDisk();

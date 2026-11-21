@@ -17,7 +17,7 @@ namespace Xod.Engines.Xml
 
         // How deep the thread holding rwLock's write lock is in WriteStatement's engine-wide write (a trigger's
         // write nests one deeper). Only that thread changes or reads it while it is above 0: every other thread that
-        // reads it holds rwLock in some mode, which the write lock excludes. The statement undo asks it (ISS-062),
+        // reads it holds rwLock in some mode, which the write lock excludes. A close, a flush or a commit from a trigger asks it,
         // since ReaderWriterLockSlim.IsWriteLockHeld is for asserts and debugging only, per its documentation.
         private int globalWriteDepth;
 
@@ -545,12 +545,13 @@ namespace Xod.Engines.Xml
         /// write used to take the engine's read lock and its table's write lock, beside the writes of other tables, and
         /// inside a read on its thread; a write inside a read is now refused, as a relational one always was (a read
         /// lock can't be upgraded).
-        /// The outermost statement (a trigger's write nests in its statement) is all or nothing in direct mode (no
-        /// transaction, no buffer): every data file it writes is noted before its first write (IOService.BeginStatement),
-        /// and when it fails, wherever it fails (a trigger, a refused value, a file write at its end), the files are
-        /// put back, the context forgets what it holds, and the indexes it touched are rebuilt from the pages
-        /// (<see cref="UndoWriteStatement"/>). In a transaction or buffered mode nothing reaches the disk before the
-        /// commit or the flush, and a failed statement's own undo takes its created rows back (ISS-062, UndoStatement).
+        /// The outermost statement (a trigger's write nests in its statement) is all or nothing, in every mode: its
+        /// savepoint (IOService.BeginStatement) notes what it changes before each first change, on disk in direct mode (no
+        /// transaction, no buffer), in the cache in buffered mode or a transaction, where the cache holds what earlier
+        /// statements left waiting (PLAN-098). When it fails, wherever it fails (a trigger, a refused value, a file write
+        /// at its end), what it changed is put back and the indexes it touched are rebuilt from the pages
+        /// (<see cref="UndoWriteStatement"/>). A failed statement in buffered mode or a transaction took back only the rows
+        /// it had created (ISS-062), and left what it changed of other rows for the next flush or the commit.
         /// </summary>
         private T WriteStatement<T>(Type type, Func<T> body, bool recordSchemas = true)
         {
@@ -560,13 +561,13 @@ namespace Xod.Engines.Xml
             bool savepoint = false;
             try
             {
-                savepoint = outermost && ioService.BeginStatement();
-                if (savepoint)
+                if (outermost)
                 {
+                    ioService.BeginStatement();
+                    savepoint = true;
                     indexService.BeginStatement();
                     autonumberService.BeginStatement();
                 }
-                statementSavepoint = savepoint || (statementSavepoint && !outermost);
 
                 // Every write records its tables' schema (PLAN-060 section 2.4), under the locks the write holds, as a
                 // change to the table file like any other: a transaction commits or rolls it back with the rows. A drop
@@ -601,8 +602,6 @@ namespace Xod.Engines.Xml
             }
             finally
             {
-                if (outermost)
-                    statementSavepoint = false;
                 try
                 {
                     ExitGlobalWriteLock();
@@ -614,15 +613,11 @@ namespace Xod.Engines.Xml
             }
         }
 
-        // The outermost write statement under way is all or nothing by its files (WriteStatement): the statement's
-        // own undo of its created rows (ISS-062) is for the other modes. Changed only by the thread holding the write
-        // lock, and read by it.
-        private bool statementSavepoint;
-
         /// <summary>
-        /// A statement that failed in direct mode (WriteStatement): its data files back as it found them, everything
-        /// this context holds forgotten (IOService.UndoStatement), then the indexes it changed or saved dropped and
-        /// rebuilt from the pages when next needed (IndexService.ForgetStatement). The counters stay where it left them,
+        /// A statement that failed (WriteStatement): what it changed put back by its savepoint (IOService.UndoStatement):
+        /// in direct mode its data files back as it found them and everything this context holds forgotten; in buffered
+        /// mode or a transaction what it changed of the cache, the rest still waiting (PLAN-098). Then the indexes it
+        /// changed or saved dropped and rebuilt from the pages when next needed (IndexService.ForgetStatement). The counters stay where it left them,
         /// raised: the caller's items hold the numbers it handed out (ISS-083), recorded in the tables' marks by the next
         /// flush. A counter it cleared (a drop) is raised back to what it had (AutonumberService.UndoStatement, ISS-178).
         /// The failure is what the caller sees. If a file can't be put back (another program holds it), the caller gets

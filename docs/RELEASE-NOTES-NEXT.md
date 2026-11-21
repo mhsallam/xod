@@ -33,7 +33,13 @@ records it. The last release: [2.1.0](RELEASE-NOTES-2.1.0.md).
 
 - **The first open of an existing database reads every page once**, to find rows that share a code (see Fixed), then records in the database file that it is done. A database that had such rows has its index files rebuilt. ([`PLAN-097`](plans/PLAN-097-a-row-code-unique-in-its-page.md))
 
+- **A trigger can't flush, clear the cache or read the statistics in buffered mode or a transaction, nor commit or roll back a transaction.** `Flush`, `ClearCache` and `GetStatistics` called from inside a write throw `InvalidOperationException` in those modes, and `Commit` and `Rollback` throw `TransactionException` in every mode: they would write, or end, part of the write that runs the trigger. Call them once the write has returned. ([`PLAN-098`](plans/PLAN-098-a-statement-all-or-nothing-in-buffered-mode-and-a-transaction.md))
+
+- **In buffered mode, an `InsertRange`, a `Delete` and a `DeleteWhere` wait for the flush**, as every other buffered write does. Their rows were written as each ended. ([`PLAN-098`](plans/PLAN-098-a-statement-all-or-nothing-in-buffered-mode-and-a-transaction.md))
+
 ## Fixed
+
+- **A write that fails in buffered mode or in a transaction leaves nothing of itself.** An update a trigger refused after it ran kept its change, a delete kept its row deleted, a child an update dropped stayed dropped, and the next flush or the commit wrote them: only the rows the write created were taken back. A failed write now puts back what it changed, and keeps what earlier writes left to be written. ([`PLAN-098`](plans/PLAN-098-a-statement-all-or-nothing-in-buffered-mode-and-a-transaction.md))
 
 - **Two rows of a page no longer share a code.** A new row's code was drawn at random and could be one its page already held, as XOD 1.x codes could; a lookup by the earlier row's key then returned the later row. A new row's code is checked against its page, and the first open recodes the rows a page already shares a code between. ([`PLAN-097`](plans/PLAN-097-a-row-code-unique-in-its-page.md))
 

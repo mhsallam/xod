@@ -15,136 +15,9 @@ namespace Xod.Engines.Xml
 {
     public partial class XmlEngine
     {
-        // The rows the statement under way has created, so that a statement that fails in a transaction or in buffered
-        // mode removes them (ISS-062): a row whose second child is refused leaves no first child behind. The outermost
-        // Create or UpdateItem of a statement keeps the list, under WriteStatement's engine-wide write lock. In direct
-        // mode the outermost statement puts its files back instead, all or nothing (WriteStatement, ISS-125).
-        //
-        // A mitigation, not all or nothing: it removes created rows only. What a failed statement changed in rows that
-        // were there before (an update's replaced row, children it dropped) isn't put back (ISS-089): in a transaction
-        // its rollback takes back the rest; in buffered mode the rest stays, written by the next flush.
-        // What the statement under way has done that its undo takes back (null outside a statement): the rows it
-        // created, each noted once its path is chosen and before anything is written for it, and the entries it
-        // added to existing parents' lists (a child inserted on its own), noted as they are added. Noting before the
-        // write means a row or entry the statement got part way through is taken back too (review of TASK-063: a
-        // parent kept listing a child whose insert failed, and a row whose own page write failed stayed in the
-        // cached page, to be saved by the next write).
-        private sealed class StatementLog
-        {
-            internal readonly List<(Type Type, string Code)> Created = new();
-            internal readonly List<(Type ParentType, string ParentCode, Type ChildType, string ChildCode)> Linked = new();
-        }
-
-        private readonly ThreadLocal<StatementLog> statementLogs = new ThreadLocal<StatementLog>();
-
-        private StatementLog statementLog
-        {
-            get => statementLogs.Value;
-            set => statementLogs.Value = value;
-        }
-
-        // The statement's own undo of its created rows, in a transaction or buffered mode: in direct mode the outermost
-        // statement puts its files back instead (WriteStatement).
-        private bool BeginStatement()
-        {
-            if (statementLog != null || globalWriteDepth == 0 || statementSavepoint)
-                return false;
-            statementLog = new StatementLog();
-            return true;
-        }
-
-        private void EndStatement(bool owner)
-        {
-            if (owner)
-                statementLog = null;
-        }
-
-        /// <summary>
-        /// Removes the rows a failed statement created, newest first, through the one delete path without its
-        /// cascade: every row the statement created is in the log (noted before it was written, so one it got part
-        /// way through is there too, and one never written is no row to delete), and a cascade could reach rows it
-        /// didn't. A row's removal also takes it out of a parent that lists it (ISS-088), and every entry the
-        /// statement added to an existing parent's list is taken out, whether or not its row was written. The
-        /// counters stay where the
-        /// statement left them, as after a rollback (ISS-083): the caller's items hold the numbers it handed out.
-        /// The failure is what the caller sees. If the removal fails too, the caller gets an XodException carrying
-        /// both, the indexes of the tables the statement wrote are dropped (in memory and on disk: a derived cache,
-        /// rebuilt from the pages, PLAN-046 section 8), since they may have dropped rows the pages still hold, and
-        /// the context writes nothing more until it is reopened (ISS-091). Not across a crash (see above).
-        /// </summary>
-        private void UndoStatement(Exception failure)
-        {
-            var log = statementLog;
-            statementLog = null;
-            TakeStatementBack(failure, log);
-        }
-
-        private void TakeStatementBack(Exception failure, StatementLog log)
-        {
-            if (log == null || (log.Created.Count == 0 && log.Linked.Count == 0))
-                return;
-            var created = log.Created;
-
-            autonumberMarksPending = true;
-            Exception undoFailure = null;
-            try
-            {
-                for (int i = created.Count - 1; i >= 0; i--)
-                {
-                    DeleteByItemCode(created[i].Type, created[i].Code, isCascade: false, ownTrigger: false, cascadeChildren: false);
-                    FaultInjection.Step("undo-statement", created.Count - i);
-                }
-                for (int i = log.Linked.Count - 1; i >= 0; i--)
-                {
-                    var link = log.Linked[i];
-                    RemoveChildEntry(RowByItemCode(link.ParentType, link.ParentCode), link.ParentType, link.ChildType, link.ChildCode);
-                }
-            }
-            catch (Exception e)
-            {
-                undoFailure = e;
-            }
-            if (undoFailure != null)
-            {
-                var failures = new List<Exception> { failure, undoFailure };
-                foreach (var type in created.Select(c => c.Type).Distinct())
-                {
-                    // Each one tried; one that fails is reported with the rest, and the refusal below stands.
-                    try
-                    {
-                        indexService.Remove(type);
-                    }
-                    catch (Exception indexFailure)
-                    {
-                        failures.Add(indexFailure);
-                    }
-                }
-                // After the index removals: each is a file write, which this refuses.
-                statementFault = "A statement failed, and removing the rows it had created failed too (" + undoFailure.Message +
-                    "): what this context holds may not be what the disk holds, so it writes nothing more. Reopen the database.";
-                throw new XodException("The statement failed, and the rows it had created couldn't all be removed: the database may " +
-                    "hold some of them. Reopen it to go on writing.", new AggregateException(failures));
-            }
-        }
-
         // via: the [Children] list of writeTrack's row this row is written through (ReadWriteTrack.Via).
-        private string Create(Type type, object item, bool shallowWrite = false, ReadWriteTrack writeTrack = null, PropertyInfoItem via = null)
-        {
-            bool statement = BeginStatement();
-            try
-            {
-                return CreateRow(type, item, shallowWrite, writeTrack, via);
-            }
-            catch (Exception failure) when (statement)
-            {
-                UndoStatement(failure);
-                throw;
-            }
-            finally
-            {
-                EndStatement(statement);
-            }
-        }
+        private string Create(Type type, object item, bool shallowWrite = false, ReadWriteTrack writeTrack = null, PropertyInfoItem via = null) =>
+            CreateRow(type, item, shallowWrite, writeTrack, via);
 
         private string CreateRow(Type type, object item, bool shallowWrite, ReadWriteTrack writeTrack, PropertyInfoItem via)
         {
@@ -228,7 +101,6 @@ namespace Xod.Engines.Xml
                     WriteDiagnostics.End(ref WriteDiagnostics.RawTicks, tRaw);
                     if (rawOk)
                     {
-                        statementLog?.Created.Add((type, itemPath));
                         indexService.IndexItem(type, item, itemPath);
 
                         if (rawTableModified)
@@ -254,8 +126,6 @@ namespace Xod.Engines.Xml
                     itemCode = ioService.NewRowCode(pageFileName);
                     WriteDiagnostics.End(ref WriteDiagnostics.PickCodeTicks, tPick);
                     itemPath = $"{pageCode}.{itemCode}";
-                    // Noted before anything is written for it: its children, an existing parent's list, its page.
-                    statementLog?.Created.Add((type, itemPath));
 
                     var itemCreateTrack = new ReadWriteTrack
                     {
@@ -594,19 +464,12 @@ namespace Xod.Engines.Xml
             HashSet<string> outerRecord = rowsThisUpdateWrote;
             if (track == null)
                 rowsThisUpdateWrote = new HashSet<string>(StringComparer.Ordinal);
-            bool statement = BeginStatement();
             try
             {
                 return UpdateRows(type, item, newItem, track, filter, via);
             }
-            catch (Exception failure) when (statement)
-            {
-                UndoStatement(failure);
-                throw;
-            }
             finally
             {
-                EndStatement(statement);
                 if (track == null)
                     rowsThisUpdateWrote = outerRecord;
             }
@@ -1063,36 +926,22 @@ namespace Xod.Engines.Xml
             return WriteStatement(type, () =>
             {
                 propertyService.LoadType(type);
-                // The range is one statement (ISS-125): an item refused takes the items before it back too. In direct
-                // mode its files go back (WriteStatement); in the other modes its own undo takes back every row it
-                // created. Each item used to be a statement of its own.
-                bool statement = BeginStatement();
-                try
+                // The range is one statement (ISS-125): an item refused takes the items before it back too, by the
+                // statement's savepoint (WriteStatement). Each item used to be a statement of its own.
+                int count = InBatch(true, () =>
                 {
-                    int count = InBatch(true, () =>
+                    int created = 0;
+                    foreach (var item in items)
                     {
-                        int created = 0;
-                        foreach (var item in items)
-                        {
-                            Create(type, item, lazyLoad);
-                            created++;
-                        }
-                        return created;
-                    });
-                    // The batch's pages are on disk and its indexes not yet (ISS-043's crash window).
-                    FaultInjection.Step("batch-written");
-                    indexService.SaveAfterRowsWritten(null);
-                    return count;
-                }
-                catch (Exception failure) when (statement)
-                {
-                    UndoStatement(failure);
-                    throw;
-                }
-                finally
-                {
-                    EndStatement(statement);
-                }
+                        Create(type, item, lazyLoad);
+                        created++;
+                    }
+                    return created;
+                });
+                // The batch's pages are on disk and its indexes not yet (ISS-043's crash window).
+                FaultInjection.Step("batch-written");
+                indexService.SaveAfterRowsWritten(null);
+                return count;
             });
         }
 

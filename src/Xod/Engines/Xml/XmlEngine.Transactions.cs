@@ -49,6 +49,16 @@ namespace Xod.Engines.Xml
                     {
                         // The transaction's own commit or rollback, from whichever thread ends it: no turn.
                         EnterExclusiveLock();
+                        // Not from inside one of the context's own writes (a trigger): the write is part of the
+                        // transaction, and its savepoint, held in memory, would put back after the commit or the
+                        // rollback what that had written or forgotten. Under the engine-wide write lock, a write under
+                        // way is this thread's own. Refused before anything is done, as a transaction begun there is.
+                        if (globalWriteDepth > 0)
+                        {
+                            ExitExclusiveLock();
+                            throw new TransactionException("A transaction can't be committed or rolled back inside a write on the same thread " +
+                                "(a trigger, for example): the write is part of it. End it after the write has returned.");
+                        }
                         try
                         {
                             action();

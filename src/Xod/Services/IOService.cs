@@ -164,12 +164,50 @@ namespace Xod.Services
             dirtyBufferedRawPages.UnionWith(rawPages);
         }
 
+        /// <summary>
+        /// The batch's statement succeeded: the outermost batch is written, with its deletes. Inside a statement whose
+        /// savepoint is held in memory (buffered mode: a range, a delete), it joins the buffer instead, for the flush
+        /// to write: nothing of the statement reaches the disk before it ends (<see cref="CacheSavepoint"/>). It was
+        /// written at once, in the middle of the statement, and a failure after it left the statement on disk.
+        /// </summary>
         internal void EndBatch()
         {
             lock (syncLock)
             {
-                if (OutermostBatchEndsUnlocked())
+                if (!OutermostBatchEndsUnlocked())
+                    return;
+                if (cacheSavepoint != null)
+                    BatchJoinsBufferUnlocked();
+                else
                     FlushPending(dirtyBatchFiles, dirtyBatchRawPages, batchDeletes);
+            }
+        }
+
+        // An outermost batch ended without its write: what it holds, and its deletes (ISS-196), wait in the buffer's sets.
+        private void BatchJoinsBufferUnlocked()
+        {
+            WaitInBufferUnlocked(dirtyBatchFiles.ToList(), dirtyBatchRawPages);
+            dirtyBatchFiles.Clear();
+            dirtyBatchRawPages.Clear();
+            lock (pendingDeletesLock)
+            {
+                bufferedDeletes.UnionWith(batchDeletes);
+                batchDeletes.Clear();
+            }
+        }
+
+        /// <summary>
+        /// A write statement whose savepoint is held in memory is under way (buffered mode, a transaction): no data file
+        /// may reach the disk before it ends (<see cref="CacheSavepoint"/>).
+        /// </summary>
+        internal bool StatementHeldInMemory
+        {
+            get
+            {
+                lock (syncLock)
+                {
+                    return cacheSavepoint != null;
+                }
             }
         }
 
@@ -279,6 +317,7 @@ namespace Xod.Services
                     dirtyBatchRawPages.Contains(name) || dirtyBufferedRawPages.Contains(name))
                     continue;
                 string fullPath = Path.Combine(root, name);
+                RefuseEarlyWrite(fullPath);
                 FaultInjection.Step("file-deleting", file: name);
                 File.Delete(fullPath);
                 ChangedOnDisk(fullPath);
@@ -330,13 +369,13 @@ namespace Xod.Services
         // Called under syncLock, by each change to what this context holds of a file.
         private void StatementChangesUnlocked()
         {
-            if (savepoint != null)
+            if (savepoint != null || cacheSavepoint != null)
                 statementChanged = true;
         }
 
         /// <summary>
-        /// The statement under way in direct mode has changed what this context holds: an index built from the pages
-        /// now holds its changes (IndexService). False outside a statement, and in a transaction or buffered mode.
+        /// The statement under way has changed what this context holds: an index built from the pages now holds its
+        /// changes (IndexService). False outside a statement.
         /// </summary>
         internal bool StatementChangedAnything
         {
@@ -344,25 +383,27 @@ namespace Xod.Services
             {
                 lock (syncLock)
                 {
-                    return savepoint != null && statementChanged;
+                    return (savepoint != null || cacheSavepoint != null) && statementChanged;
                 }
             }
         }
 
         /// <summary>
-        /// A write statement starts: in direct mode (no transaction, no batch, no buffer) every data file it writes is
-        /// noted first, so its failure can put them back (<see cref="UndoStatement"/>). False in any other mode, where
-        /// nothing reaches the disk before a commit or a flush, and the statement's own undo applies (ISS-062).
+        /// A write statement starts, and its savepoint with it. In direct mode (no transaction, no batch, no buffer) every
+        /// data file it writes is noted on disk first (<see cref="StatementSavepoint"/>); in buffered mode or a
+        /// transaction, where the cache holds what earlier statements left waiting, what it changes of the cache is noted
+        /// in memory (<see cref="CacheSavepoint"/>, PLAN-098). Either way its failure puts back what it changed
+        /// (<see cref="UndoStatement"/>).
         /// </summary>
-        internal bool BeginStatement()
+        internal void BeginStatement()
         {
             lock (syncLock)
             {
-                if (bufferedDurability || batchDepth > 0 || (HasActiveTransaction != null && HasActiveTransaction()))
-                    return false;
-                savepoint = new StatementSavepoint();
                 statementChanged = false;
-                return true;
+                if (bufferedDurability || batchDepth > 0 || (HasActiveTransaction != null && HasActiveTransaction()))
+                    BeginCacheSavepointUnlocked();
+                else
+                    savepoint = new StatementSavepoint();
             }
         }
 
@@ -370,20 +411,27 @@ namespace Xod.Services
         internal void EndStatement()
         {
             StatementSavepoint done;
+            CacheSavepoint cached;
             lock (syncLock)
             {
                 done = savepoint;
                 savepoint = null;
+                cached = cacheSavepoint;
+                cacheSavepoint = null;
+                if (cached != null)
+                    ReleaseCacheSavepointUnlocked(cached);
             }
             done?.Release();
         }
 
         /// <summary>
-        /// The statement failed: every data file it wrote is put back as it found it, then everything this context
-        /// holds is forgotten, written or not, as after a rollback (<see cref="DiscardPendingWrites"/>): the cached
-        /// pages and table files it changed, and its saves still to write. The disk is what counts. Forgotten even when
-        /// putting a file back fails, which throws: the caller then refuses every write (XmlEngine, ISS-091). Nothing
-        /// is forgotten when the statement changed nothing this context holds.
+        /// The statement failed. With its savepoint in memory (buffered mode, a transaction), what it changed of the cache
+        /// is put back, and what earlier statements left waiting stays (<see cref="CacheSavepoint"/>). In direct mode,
+        /// every data file it wrote is put back as it found it, then everything this context holds is forgotten, written
+        /// or not, as after a rollback (<see cref="DiscardPendingWrites"/>): the cached pages and table files it changed,
+        /// and its saves still to write. The disk is what counts. Forgotten even when putting a file back fails, which
+        /// throws: the caller then refuses every write (XmlEngine, ISS-091). Nothing is forgotten when the statement
+        /// changed nothing this context holds.
         /// </summary>
         internal void UndoStatement()
         {
@@ -391,6 +439,27 @@ namespace Xod.Services
             bool changed;
             lock (syncLock)
             {
+                // In memory (buffered mode, a transaction): the cache is put back, file by file; what earlier statements
+                // left waiting stays.
+                var cached = cacheSavepoint;
+                cacheSavepoint = null;
+                if (cached != null)
+                {
+                    try
+                    {
+                        if (statementChanged)
+                        {
+                            FaultInjection.Step("statement-restoring");
+                            RestoreCacheUnlocked(cached);
+                        }
+                    }
+                    finally
+                    {
+                        statementChanged = false;
+                        ReleaseCacheSavepointUnlocked(cached);
+                    }
+                    return;
+                }
                 undo = savepoint;
                 changed = statementChanged;
                 savepoint = null;
@@ -497,26 +566,16 @@ namespace Xod.Services
         /// The batch's statement failed (ISS-177): the batch ends and nothing of it is written. What it holds waits as a
         /// write still to make, in the buffer's sets, as after a batch write that failed (<see cref="FlushPending"/>): in
         /// direct mode the statement's undo forgets it with the rest (<see cref="UndoStatement"/>); in buffered mode the
-        /// statement's own undo takes its rows back in those files, and the next flush writes them. Inside an outer batch
-        /// (a transaction's) only the depth goes down: the outer batch keeps it all. Its deletes wait with its writes, in
-        /// the buffer's set (ISS-196).
+        /// statement's savepoint puts back what it changed of those files (<see cref="CacheSavepoint"/>), and the next
+        /// flush writes what earlier statements left. Inside an outer batch (a transaction's) only the depth goes down:
+        /// the outer batch keeps it all. Its deletes wait with its writes, in the buffer's set (ISS-196).
         /// </summary>
         internal void EndBatchUnwritten()
         {
             lock (syncLock)
             {
                 if (OutermostBatchEndsUnlocked())
-                {
-                    WaitInBufferUnlocked(dirtyBatchFiles.ToList(), dirtyBatchRawPages);
-                    dirtyBatchFiles.Clear();
-                    dirtyBatchRawPages.Clear();
-                    // Its deletes wait with its writes (ISS-196).
-                    lock (pendingDeletesLock)
-                    {
-                        bufferedDeletes.UnionWith(batchDeletes);
-                        batchDeletes.Clear();
-                    }
-                }
+                    BatchJoinsBufferUnlocked();
             }
         }
 
@@ -564,8 +623,7 @@ namespace Xod.Services
                     var entry = cachedFiles[name];
                     if (dirtyBatchFiles.Contains(entry.File) || dirtyBufferedFiles.Contains(entry.File))
                         continue;
-                    cachedFileBytes -= entry.CostBytes;
-                    cachedFiles.Remove(name);
+                    ForgetCachedFileUnlocked(name);
                 }
             }
         }
