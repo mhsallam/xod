@@ -89,10 +89,18 @@ namespace Xod
 
             lock (rowMapLock)
             {
-                document.Root.Element("Rows")?.Add(rowElement);
-                if (rowMap != null && !string.IsNullOrEmpty(rowCode))
+                // The map follows the document, also when a watcher of its changes throws after the row is in it (a
+                // transaction's capture of the page failing, IOService.Watch): a map that missed the row hid it from the
+                // failed statement's undo, which left it in the page (TASK-113). A mitigation: the capture runs after the
+                // change it guards, so a failed one leaves the change made (ISS-225).
+                try
                 {
-                    rowMap[rowCode] = rowElement;
+                    document.Root.Element("Rows")?.Add(rowElement);
+                }
+                finally
+                {
+                    if (rowMap != null && !string.IsNullOrEmpty(rowCode) && rowElement.Parent != null)
+                        rowMap[rowCode] = rowElement;
                 }
                 LastSavedSize += EstimateElementSize(rowElement);
             }
@@ -121,10 +129,16 @@ namespace Xod
             lock (rowMapLock)
             {
                 string code = rowElement.Attribute("code")?.Value;
-                rowElement.Remove();
-                if (rowMap != null && !string.IsNullOrEmpty(code))
+                // As AddRow: the map follows the document when a watcher throws after the row left it.
+                try
                 {
-                    rowMap.Remove(code);
+                    rowElement.Remove();
+                }
+                finally
+                {
+                    if (rowMap != null && !string.IsNullOrEmpty(code) && rowElement.Parent == null &&
+                        rowMap.TryGetValue(code, out var mapped) && ReferenceEquals(mapped, rowElement))
+                        rowMap.Remove(code);
                 }
             }
         }

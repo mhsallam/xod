@@ -13,6 +13,12 @@ namespace Xod.Services
         public int DiskSyncedLength;
         public int DirtyStartOffset = int.MaxValue;
         public bool IsNewFile;
+        /// <summary>
+        /// The page was made empty by this process, so every row on it was coded here, and one process never draws a
+        /// code twice (ValueHelper.PickCode): no new code needs checking against it (IOService.PageHoldsRow), and it keeps
+        /// no row map for that. A page read from disk may hold another process's codes.
+        /// </summary>
+        public bool CodedHere;
         public int RowCount = -1;
         public int AccessCount;
         /// <summary>
@@ -170,6 +176,22 @@ namespace Xod.Services
             }
             return idxMap;
         }
+
+        /// <summary>Whether two rows of the page have one code: the map holds the earlier under a key with a '#'
+        /// (<see cref="EnsureRowIndex"/>), which no code has (ISS-197).</summary>
+        public bool RepeatsACode()
+        {
+            var map = Map();
+            if (map != null)
+                foreach (string key in map.Keys)
+                    if (key.IndexOf('#') >= 0)
+                        return true;
+            return false;
+        }
+
+        /// <summary>Whether a row of the page has the code: never on a page made here (<see cref="CodedHere"/>), whose
+        /// codes this process drew, and which keeps no row map for it.</summary>
+        public bool HoldsCode(string rowCode) => !CodedHere && TryFindRow(rowCode, out _, out _);
 
         /// <summary>How many rows the page holds, by its row map.</summary>
         public int RowsMapped() => Map()?.Count ?? 0;

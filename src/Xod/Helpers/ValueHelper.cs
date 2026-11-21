@@ -515,8 +515,22 @@ namespace Xod.Helpers
             return string.Compare(FormatScalar(left), FormatScalar(right), StringComparison.OrdinalIgnoreCase);
         }
 
+        /// <summary>
+        /// For the tests (null otherwise): the code this thread draws next, in place of the counter's, while it returns
+        /// one. So a test can draw a code a page already holds (ISS-211).
+        /// </summary>
+        [ThreadStatic]
+        internal static Func<string> CodesForTests;
+
+        /// <summary>
+        /// A row code: a counter from a random seed per process, mixed into 36 bits by a bijection, so one process never
+        /// draws a code twice. Another process's rows may hold it: a new row's code is drawn through
+        /// <see cref="Services.IOService.NewRowCode(string)"/>, which draws again while its page holds it.
+        /// </summary>
         internal static string PickCode()
         {
+            if (CodesForTests?.Invoke() is string forced)
+                return forced;
             ulong v = (ulong)System.Threading.Interlocked.Increment(ref _codeCounter) & 0xF_FFFF_FFFFUL;
             v ^= v >> 18;
             v = (v * 0x9E3779B97UL) & 0xF_FFFF_FFFFUL;

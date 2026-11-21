@@ -9,6 +9,14 @@ namespace Xod
 
         [PropertyAttribute(Position = ValuePosition.Attribute)]
         public string Format { get; set; } = "Xml";
+
+        /// <summary>
+        /// "Unique": no page of the database holds two rows with one code. A new database in a folder with no table is
+        /// made with it (XmlEngine.NewFileDocument); an open of one without it recodes the rows that repeat a code, then
+        /// writes it (IOService.MakeRowCodesUnique, ISS-197).
+        /// </summary>
+        [PropertyAttribute(Position = ValuePosition.Attribute)]
+        public string Codes { get; set; }
     }
 
     internal class Table

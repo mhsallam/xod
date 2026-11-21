@@ -26,7 +26,13 @@ namespace Xod.Engines.Xml
         {
             object instance = ValueHelper.CreateInstance(type);
             if (instance is Database dbMeta)
+            {
                 dbMeta.Format = this.StorageFormat.ToString();
+                // Its pages repeat no row code: it has none. A folder that holds tables already (its database file lost,
+                // or not copied) is checked by the open's pass, which writes the record (ISS-197).
+                if (ioService.TableFileNames().Count == 0)
+                    dbMeta.Codes = Services.IOService.CodesUnique;
+            }
             var doc = new XDocument(Write(type, instance));
             if (type == typeof(Table) && fileName.EndsWith(".xtab", StringComparison.OrdinalIgnoreCase))
             {

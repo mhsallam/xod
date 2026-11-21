@@ -388,23 +388,8 @@ namespace Xod.Services
                 left.Add(marker);
             }
 
-            if (behind)
-            {
-                bool dropped = true;
-                foreach (string index in Directory.GetFiles(root, "*.xidx"))
-                {
-                    try
-                    {
-                        File.Delete(index);
-                    }
-                    catch (Exception e) when (e is IOException || e is UnauthorizedAccessException)
-                    {
-                        dropped = false;
-                    }
-                }
-                if (!dropped)
-                    return;
-            }
+            if (behind && !DeleteIndexFiles(root))
+                return;
 
             foreach (string marker in left)
             {

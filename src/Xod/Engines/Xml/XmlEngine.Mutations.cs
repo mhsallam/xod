@@ -251,7 +251,7 @@ namespace Xod.Engines.Xml
                 {
                     string pageCode = System.IO.Path.GetFileNameWithoutExtension(pageFileName);
                     long tPick = WriteDiagnostics.Begin();
-                    itemCode = ValueHelper.PickCode();
+                    itemCode = ioService.NewRowCode(pageFileName);
                     WriteDiagnostics.End(ref WriteDiagnostics.PickCodeTicks, tPick);
                     itemPath = $"{pageCode}.{itemCode}";
                     // Noted before anything is written for it: its children, an existing parent's list, its page.

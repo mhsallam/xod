@@ -257,11 +257,11 @@ namespace Xod.Services
 
             if (rawPage != null)
             {
-                // A row the map doesn't hold isn't on the page (the map is the page's whole list of rows); the
-                // document read below gave the same answer, read again. A row found that doesn't parse used to read
-                // as absent (ISS-144).
-                if (rawPage.TryFindRow(rowCode, out int startIdx, out int rowLen))
-                    return ParseRow(rawPage, startIdx, rowLen, rowCode);
+                // A row the map doesn't hold isn't on the page (the map is the page's whole list of rows). A row found
+                // that doesn't parse used to read as absent (ISS-144). A miss fell through to the document read, which
+                // gave the same answer, read the page again and took its bytes out of the cache (ISS-113): a raw writer
+                // asking whether its page holds a code (PageHoldsRow) then appended to bytes no write would save.
+                return rawPage.TryFindRow(rowCode, out int startIdx, out int rowLen) ? ParseRow(rawPage, startIdx, rowLen, rowCode) : null;
             }
 
             XFile fullFile = OpenFileOrCreate(normalizedName, typeof(TablePage), openOnly: true);
@@ -647,6 +647,7 @@ namespace Xod.Services
                         DiskSyncedLength = 0,
                         DirtyStartOffset = 0,
                         IsNewFile = true,
+                        CodedHere = true,
                         RowCount = 0,
                         Name = pageFileName
                     };
@@ -680,6 +681,7 @@ namespace Xod.Services
                                 DiskSyncedLength = 0,
                                 DirtyStartOffset = 0,
                                 IsNewFile = true,
+                                CodedHere = true,
                                 RowCount = 0,
                                 RowIndex = new Dictionary<string, (int, int)>(256, StringComparer.Ordinal),
                                 Name = pageFileName
@@ -691,6 +693,14 @@ namespace Xod.Services
                             return false;
                         }
                     }
+                }
+
+                // ISS-211: the code was drawn before the page was known, and is drawn again if the page holds it, the row
+                // formatted again with the new one. Asked of the bytes in hand, which this append writes to.
+                if (rawPage.HoldsCode(itemCode))
+                {
+                    itemCode = NewRowCode(rawPage.HoldsCode);
+                    rowByteLen = FormatStandaloneRowUtf8(item, itemCode, meta, exceptionService, out rowBuf);
                 }
 
                 long tAppend = WriteDiagnostics.Begin();

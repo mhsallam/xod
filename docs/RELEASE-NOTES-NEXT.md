@@ -31,7 +31,11 @@ records it. The last release: [2.1.0](RELEASE-NOTES-2.1.0.md).
 
 - **A parent inserted with a child another parent lists is refused** with `ReservedChildException`, as a child whose own parent key names another parent is. The child was linked and stayed in its old parent's list too, so deleting either parent deleted it. To move a child, update the new parent, or the child's parent key. ([`PLAN-096`](plans/PLAN-096-the-parent-that-lists-a-child.md))
 
+- **The first open of an existing database reads every page once**, to find rows that share a code (see Fixed), then records in the database file that it is done. A database that had such rows has its index files rebuilt. ([`PLAN-097`](plans/PLAN-097-a-row-code-unique-in-its-page.md))
+
 ## Fixed
+
+- **Two rows of a page no longer share a code.** A new row's code was drawn at random and could be one its page already held, as XOD 1.x codes could; a lookup by the earlier row's key then returned the later row. A new row's code is checked against its page, and the first open recodes the rows a page already shares a code between. ([`PLAN-097`](plans/PLAN-097-a-row-code-unique-in-its-page.md))
 
 - **A child with no parent property leaves its parent's list when it is deleted, or moved by its parent key.** Its entry stayed. A parent's delete keeps a child whose row names another parent, which a database written by an earlier version can list twice. ([`PLAN-096`](plans/PLAN-096-the-parent-that-lists-a-child.md))
 

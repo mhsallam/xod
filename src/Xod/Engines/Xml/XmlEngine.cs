@@ -181,6 +181,10 @@ namespace Xod.Engines.Xml
                 if (!IsNew)
                     this.ioService.DeleteUnnamedPages();
 
+                // ISS-197: the pages that repeat a row code, recoded once, before anything reads them. A new database made
+                // in a folder with no table has the record already; one made beside tables is checked too.
+                this.ioService.MakeRowCodesUnique(xodFile);
+
                 this.propertyKeys = new PropertyKeyService(ioService, databaseFile, this.options.PropertyEncryptionKey, () => passwordSwitch.Password);
 
                 this.itemsCacheService = new ItemsCacheService();
