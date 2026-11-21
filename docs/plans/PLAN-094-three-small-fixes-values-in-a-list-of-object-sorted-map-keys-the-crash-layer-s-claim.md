@@ -12,7 +12,7 @@
 **The cause.** A list of `object` writes each item as a row of its runtime type, and reads back rows of a class. A string
 read back as a bare `object`; a number or a struct as its default. Nothing said what such a list can hold.
 
-**The change.** `ValueHelper.ReadsBackAsListRow` is that rule: a row of a class, not a string, not a value of any value
+**The change.** `ValueHelper.ReadsBackFromObject` is that rule: a row of a class, not a string, not a value of any value
 type, not a collection. `ParseChildren` asks it for every item before any is written, and refuses one that fails, naming
 the property (`PropertyService.ObjectListScalarMessage`, or `ObjectCollectionMessage` for a collection).
 

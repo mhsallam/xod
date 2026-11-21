@@ -23,7 +23,7 @@
     <ProjectReference Include="..\..\src\Xod\Xod.csproj" />
   </ItemGroup>
 
-  <!-- xod query (XodCliQueryTests) and xod convert (XodCliConvertTests) run in process. The tool targets .NET 9 only, so
+  <!-- xod query (XodCliQueryTests), xod convert (XodCliConvertTests) and the password (XodCliPasswordTests) run in process. The tool targets .NET 9 only, so
        its tests do too. -->
   <ItemGroup Condition="'$(TargetFramework)' == 'net9.0'">
     <ProjectReference Include="..\..\src\Xod.Cli\Xod.Cli.csproj" />
@@ -31,6 +31,7 @@
   <ItemGroup Condition="'$(TargetFramework)' != 'net9.0'">
     <Compile Remove="XodCliQueryTests.cs" />
     <Compile Remove="XodCliConvertTests.cs" />
+    <Compile Remove="XodCliPasswordTests.cs" />
   </ItemGroup>
 
   <ItemGroup>

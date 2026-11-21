@@ -55,7 +55,6 @@ namespace Xod.Engines.Xml
         private readonly PropertyKeyService propertyKeys;
         private readonly ItemsCacheService itemsCacheService;
         private readonly IndexService indexService;
-        private readonly LogService logService;
         private readonly ExceptionService exceptionService;
         private XodTransaction activeTransaction;
         // Set when a commit failed and couldn't be undone (ISS-070): every write is refused until the database
@@ -196,7 +195,6 @@ namespace Xod.Engines.Xml
                     HighestUsedDelegate = HighestAutonumberUsed
                 };
 
-                this.logService = new LogService(root);
                 this.LazyLoad = this.options.LazyLoad;
                 this.LazyLoadParent = this.options.LazyLoadParent;
 

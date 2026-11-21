@@ -224,7 +224,7 @@ namespace Xod.Tests
             var refused = Assert.ThrowsAny<XodException>(() => db.Insert(new WithObjectValue { Value = (Int128)77 }));
             Assert.Contains("'Value'", refused.Message);
             Assert.Equal(0, db.Count<WithObjectValue>());
-            db.Insert(new WithObjectValue { Value = "text" });
+            db.Insert(new WithObjectValue { Value = new ShadowOfInt128 { Name = "a row" } });
             Assert.Equal(1, db.Count<WithObjectValue>());
         }
 

@@ -26,10 +26,22 @@ namespace Xod.Services
             "Declare the property, or a list's item type, as the collection's type.";
 
         /// <summary>The refusal of a string or a value in a list of <c>object</c> (ISS-218): such a list holds rows of a
-        /// class (<see cref="ValueHelper.ReadsBackAsListRow"/>).</summary>
+        /// class (<see cref="ValueHelper.ReadsBackFromObject"/>).</summary>
         internal static string ObjectListScalarMessage(string property, string type, Type held) =>
             $"Property '{property}' of {type} holds a {held.Name} in a list of object: such a list holds rows of a class, " +
             $"and would read a {held.Name} back as an object. Declare the list's item type as the value's type.";
+
+        /// <summary>The refusal of a string or a value in an <c>object</c> property that no <c>[GenericTypeProperty]</c>
+        /// types (ISS-219): such a property reads back a row of a class (<see cref="ValueHelper.ReadsBackFromObject"/>).</summary>
+        internal static string ObjectScalarMessage(string property, string type, Type held) =>
+            $"Property '{property}' of {type} holds a {held.Name} as an object: an object property reads back a row of a class, " +
+            $"and can't read a {held.Name} back. Declare the property as the value's type, or name the value's type with [GenericTypeProperty].";
+
+        /// <summary>The refusal of a value in an <c>object</c> property whose <c>[GenericTypeProperty]</c> doesn't name its type
+        /// (ISS-219): the value is read back by the type named (<see cref="TypeNamedBy"/>).</summary>
+        internal static string ObjectTypedMessage(string property, string type, Type held, string typeProperty) =>
+            $"Property '{property}' of {type} holds a {held.Name}, but its [GenericTypeProperty] '{typeProperty}' doesn't name that type, " +
+            $"which XOD reads the value back by. Set '{typeProperty}' to \"{held.FullName}\".";
 
         /// <summary>The refusal of a declared collection a read can't give back, when its class loads (ISS-184).</summary>
         internal static string UnreadableCollectionMessage(string property, string type, Type unreadable) =>
@@ -37,7 +49,8 @@ namespace Xod.Services
             "a map, a List<T>, or an interface a List<T> implements (IList<T>, ICollection<T>, IEnumerable<T>, IReadOnlyList<T>, " +
             "IReadOnlyCollection<T>); a map is a Dictionary<K, V>, an IDictionary<K, V> or IReadOnlyDictionary<K, V>, a " +
             "ReadOnlyDictionary<K, V>, an immutable or frozen dictionary, or a class with a public parameterless constructor that " +
-            "is an IDictionary. Mark it [NotMapped] to leave it out.";
+            "is an IDictionary; a map's keys and values are each a number, bool, char, string, enum, Guid, date or time, which it " +
+            "stores as text. Mark it [NotMapped] to leave it out.";
 
         /// <summary>
         /// The one reader of a property's XOD attributes, those an <c>override</c> inherits from the property it overrides
@@ -665,6 +678,21 @@ namespace Xod.Services
                 return list;
 
             return Array.Empty<PropertyInfoItem>();
+        }
+
+        /// <summary>
+        /// The type an <c>object</c> property's <c>[GenericTypeProperty]</c> names for <paramref name="item"/>: the registered
+        /// type whose full name the named property holds, or null (no such property, a null name, a name no type has). The
+        /// one answer, for the reader, which reads the value back by it, and the writer, which refuses a value of another
+        /// type (ISS-219: one was written, and every read of its row threw or read it back wrong).
+        /// </summary>
+        internal Type TypeNamedBy(PropertyInfoItem prop, object item)
+        {
+            if (string.IsNullOrEmpty(prop.GenericTypeProperty) || item == null)
+                return null;
+            var named = Properties(item.GetActualType().FullName).FirstOrDefault(s => s.PropertyName == prop.GenericTypeProperty);
+            object name = named?.GetValue(item);
+            return name == null ? null : RegisteredType(name.ToString());
         }
 
         internal Type RegisteredType(string key)

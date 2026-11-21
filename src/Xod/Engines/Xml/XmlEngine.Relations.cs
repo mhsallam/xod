@@ -151,7 +151,7 @@ namespace Xod.Engines.Xml
                 // before any item is (ISS-217: one was written as a row of its own type, which failed with a raw
                 // XmlException, a generic type's name holding a backtick).
                 // A string or a value neither: such a list holds rows of a class, and a string read back as a bare
-                // object, a number or a struct as its default (ISS-218). One rule: ValueHelper.ReadsBackAsListRow.
+                // object, a number or a struct as its default (ISS-218). One rule: ValueHelper.ReadsBackFromObject.
                 if (childType == typeof(object))
                 {
                     foreach (var itm in children)
@@ -159,7 +159,7 @@ namespace Xod.Engines.Xml
                         if (itm == null)
                             continue;
                         Type actual = itm.GetActualType();
-                        if (ValueHelper.ReadsBackAsListRow(actual))
+                        if (ValueHelper.ReadsBackFromObject(actual))
                             continue;
                         exceptionService.Throw(new XodException(ValueHelper.CollectionInObject(actual) is Type held
                             ? PropertyService.ObjectCollectionMessage(prop.PropertyName, type.Name, held)
@@ -167,18 +167,31 @@ namespace Xod.Engines.Xml
                     }
                 }
 
-                bool isRefChild = ListLinksStoredRows(childType);
-                xProp.SetAttributeValue("refType", isRefChild ? "reference" : "complex");
+                // An item of a list of object is linked by its own type, as an object property's value is
+                // (ParseReference): decided by the declared type, object, which has no key, an item of a keyed type was
+                // created again, and an update of the parent, or an insert listing a stored row, threw
+                // ReservedPrimaryKeyException (ISS-190).
+                Type ItemType(object itm) => childType == typeof(object) && itm != null ? itm.GetActualType() : childType;
+                bool Links(Type itemType)
+                {
+                    propertyService.LoadType(itemType);
+                    return ListLinksStoredRows(itemType);
+                }
+
+                bool anyLinked = childType == typeof(object) ? children.Any(itm => itm != null && Links(ItemType(itm))) : Links(childType);
+                xProp.SetAttributeValue("refType", anyLinked ? "reference" : "complex");
 
                 foreach (var itm in children)
                 {
+                    Type itemType = ItemType(itm);
+                    bool isRefChild = childType == typeof(object) ? itm != null && Links(itemType) : anyLinked;
                     string refCode = null;
                     if (isRefChild)
                     {
-                        var pkVals = GetPrimaryValues(childType, itm);
+                        var pkVals = GetPrimaryValues(itemType, itm);
                         if (pkVals != null && pkVals.Count > 0)
                         {
-                            var existing = GetRow(childType, itm);
+                            var existing = GetRow(itemType, itm);
                             if (existing?.Row != null)
                             {
                                 refCode = $"{System.IO.Path.GetFileNameWithoutExtension(existing.Page.Path)}.{existing.Row.Attribute("code").Value}";
@@ -192,7 +205,7 @@ namespace Xod.Engines.Xml
                         var xpe = new XElement(childType.Name, refCode);
                         if (isRefChild)
                         {
-                            var itmKeySet = GetPrimaryValues(childType, itm);
+                            var itmKeySet = GetPrimaryValues(itemType, itm);
                             foreach (var itmKey in itmKeySet)
                                 xpe.Add(new XAttribute(itmKey.Key, EntryKeyText(itmKey.Value)));
                         }

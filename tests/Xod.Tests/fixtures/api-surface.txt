@@ -391,7 +391,7 @@ type Xod.Infra.IXodTransaction (abstract)
   method Void Commit()
   method Void Rollback()
 
-type Xod.InheritedAttribute
+type Xod.InheritedAttribute [obsolete]
   ctor()
   prop Object TypeId { get; }
 
@@ -406,7 +406,7 @@ type Xod.InvalidTextException
   prop Int32 HResult { get; set; }
   prop String StackTrace { get; }
 
-type Xod.LazyLoadFilter
+type Xod.LazyLoadFilter [obsolete]
   ctor()
   prop String[] Properties { get; set; }
 
@@ -536,7 +536,7 @@ type Xod.ReservedPrimaryKeyException
   prop Int32 HResult { get; set; }
   prop String StackTrace { get; }
 
-type Xod.ReservedPropertyType (sealed)
+type Xod.ReservedPropertyType (sealed) [obsolete]
   field Int32 value__
   field ReservedPropertyType Primary
   field ReservedPropertyType Unique

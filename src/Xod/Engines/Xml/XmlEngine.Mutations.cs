@@ -423,6 +423,19 @@ namespace Xod.Engines.Xml
                 // read back null; a declared collection a read can't give back is refused when its class loads).
                 if (ValueHelper.CollectionInObject(effectivePropType) is Type held)
                     exceptionService.Throw(new XodException(PropertyService.ObjectCollectionMessage(prop.PropertyName, type.Name, held)));
+                // Nor a string or a value (ISS-219: one was written, and every read of the row threw, or it read back
+                // null): what an object reads back is ValueHelper.ReadsBackFromObject. A property whose
+                // [GenericTypeProperty] names a type reads its value back by that type, so it holds a value of that type
+                // alone: a null or wrong name, or a value the type can't parse, made every read throw the same way.
+                if (string.IsNullOrEmpty(prop.GenericTypeProperty))
+                {
+                    if (!ValueHelper.ReadsBackFromObject(effectivePropType))
+                        exceptionService.Throw(new XodException(PropertyService.ObjectScalarMessage(prop.PropertyName, type.Name, effectivePropType)));
+                }
+                else if (propertyService.TypeNamedBy(prop, item) != effectivePropType)
+                {
+                    exceptionService.Throw(new XodException(PropertyService.ObjectTypedMessage(prop.PropertyName, type.Name, effectivePropType, prop.GenericTypeProperty)));
+                }
                 propertyService.LoadType(effectivePropType);
             }
 
@@ -481,7 +494,9 @@ namespace Xod.Engines.Xml
                     foreach (var entry in ValueHelper.MapEntries(value))
                     {
                         // A map's value is stored as text (StoredValue.ItemContent): a collection there read back null,
-                        // as from an object property or a list of object (ISS-217).
+                        // as from an object property or a list of object (ISS-217). A map that names its types holds only
+                        // values read back from text (ValueHelper.UnreadableCollection, ISS-220); this is for one that names
+                        // none (a Hashtable), whose values are read back as strings.
                         if (entry.Value != null && ValueHelper.CollectionInObject(entry.Value.GetActualType()) is Type held)
                             exceptionService.Throw(new XodException(PropertyService.ObjectCollectionMessage(prop.PropertyName, type.Name, held)));
                         if (entry.Key != null)
@@ -1437,8 +1452,8 @@ namespace Xod.Engines.Xml
         /// <item>a row of a type with a key when the property declares <c>Cascade = Delete</c>.</item>
         /// </list>
         /// It decides by the type of the row named, not by the stored <c>refType="complex"</c>, which also marks a keyed
-        /// row another row may link: an item of a list of <c>object</c> (written by its declared type, ISS-190), and a
-        /// single object XOD 1.x wrote before its key was set. A single entry stores its code in the property's
+        /// row another row may link: an item of a list of <c>object</c> written before ISS-190 (decided by the declared
+        /// type, which has no key), and a single object XOD 1.x wrote before its key was set. A single entry stores its code in the property's
         /// element (<c>&lt;Addr refType="reference"&gt;page.row&lt;/Addr&gt;</c>), a list one entry per row; a property
         /// stored inside the row (no <c>refType</c>) has no row of its own. The delete followed the <c>Cascade</c> flag
         /// alone, which a plain keyless list doesn't set and a <c>[Children]</c> list given <c>Cascade = Update</c>

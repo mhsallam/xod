@@ -6,6 +6,8 @@ records it. The last release: [2.1.0](RELEASE-NOTES-2.1.0.md).
 
 ## New
 
+- **`xod` takes a password from an environment variable or the standard input**: `--password-env NAME` or `--password-stdin`, besides `--password`, which other processes on the machine can read. ([`PLAN-095`](plans/PLAN-095-what-an-object-holds-a-keyed-row-in-a-list-of-object-the-cli-password.md))
+
 - **`DatabaseOptions.Legacy1xDigests`, for a database that holds XOD 1.x `[Crypto]` digests.** With it on, an MD5 or SHA1 digest read from it stays a digest when that value is written: inserted into another database, given to another row, or written again with its parent. A copy of it as new text (serialized and back) is still hashed. Off, as before, only an update of its own row keeps it, and any other write hashes it again, so it no longer verifies. Leave it off for a database that may store `[Crypto]` values as plain text, where digits read the same as a 1.x digest. ([`PLAN-089`](plans/PLAN-089-page-bytes-stay-a-readers-and-a-read-digest-stays-a-digest.md))
 
 ## Behaviour changes
@@ -23,7 +25,13 @@ records it. The last release: [2.1.0](RELEASE-NOTES-2.1.0.md).
 
 - **A `SortedDictionary<string, V>`, `SortedList<string, V>`, `SortedList` or `ImmutableSortedDictionary<string, V>` reads back in ordinal order**, the same on every machine, not in the reading machine's culture order. ([`PLAN-094`](plans/PLAN-094-three-small-fixes-values-in-a-list-of-object-sorted-map-keys-the-crash-layer-s-claim.md))
 
+- **An `object` property refuses a string or a value it can't read back** (a number, a date, a Guid, a struct): one was written, and every read of its row threw or gave null. Declare the property as the value's type, or name the type with `[GenericTypeProperty]`, which must then name the value's full type name (`System.Int32`). A query by example holding such a value is refused too. ([`PLAN-095`](plans/PLAN-095-what-an-object-holds-a-keyed-row-in-a-list-of-object-the-cli-password.md))
+- **A map's keys and values must be types XOD stores as text**: a number, bool, char, string, enum, Guid, date or time. A class with a `Dictionary<string, object>`, or a map of a class, an interface or a `Uri`, is refused when it is first used; each such value read back null, and an `object` key made every read throw. A database written with such a map can't read that table until the property is changed: declared `Dictionary<string, string>`, it reads the entries back as their text. ([`PLAN-095`](plans/PLAN-095-what-an-object-holds-a-keyed-row-in-a-list-of-object-the-cli-password.md))
+- **`[Inherited]`, `LazyLoadFilter` and `ReservedPropertyType` are obsolete.** They did nothing; a build that uses them warns. ([`PLAN-095`](plans/PLAN-095-what-an-object-holds-a-keyed-row-in-a-list-of-object-the-cli-password.md))
+
 ## Fixed
+
+- **A `List<object>` holding a stored row can be inserted and updated.** The row was created again, and the insert or the parent's update threw `ReservedPrimaryKeyException`; it is linked now, as in a list of its own type. ([`PLAN-095`](plans/PLAN-095-what-an-object-holds-a-keyed-row-in-a-list-of-object-the-cli-password.md))
 
 - **A sorted map with string keys keeps every key.** Two keys the culture treats as equal (`"ab"` and `"a"` with a soft hyphen and `"b"`), written under an ordinal comparer, were one key on reading: one was lost, or an `ImmutableSortedDictionary` couldn't be read. ([`PLAN-094`](plans/PLAN-094-three-small-fixes-values-in-a-list-of-object-sorted-map-keys-the-crash-layer-s-claim.md))
 

@@ -608,17 +608,7 @@ namespace Xod.Engines.Xml
                             }
                             else
                             {
-                                var genericProp = props.FirstOrDefault(s => s.PropertyName == prop.GenericTypeProperty);
-                                if (genericProp != null)
-                                {
-                                    object genericPropValue = genericProp.GetValue(item);
-                                    if (genericPropValue != null)
-                                    {
-                                        var genericType = propertyService.RegisteredType(genericPropValue.ToString());
-                                        if (genericType != null)
-                                            targetPropType = genericType;
-                                    }
-                                }
+                                targetPropType = propertyService.TypeNamedBy(prop, item) ?? targetPropType;
                             }
 
                             if (targetPropType == null || targetPropType == typeof(object))

@@ -180,8 +180,11 @@ namespace Xod.Helpers
                 return null;
             if (type.IsArray)
                 return UnreadableCollection(type.GetElementType());
+            // A map's entries are stored as text and read back by its key and value types (ParseScalar), so each is a
+            // value text gives back (ISS-220: an object, a class or an interface there read back null, a key as null,
+            // which threw at every read of the row). A map that names no types (a Hashtable) reads them as strings.
             if (IsMapType(type))
-                return MapMakerOf(type) == null ? type : null;
+                return MapMakerOf(type) == null || MapArguments(type) is Type[] named && !named.All(IsScalarType) ? type : null;
             if (!typeof(System.Collections.IEnumerable).IsAssignableFrom(type))
                 return null;
             if (!type.IsGenericType || type.GetGenericArguments().Length != 1)
@@ -202,12 +205,15 @@ namespace Xod.Helpers
             held != typeof(string) && !IsScalarType(held) && typeof(System.Collections.IEnumerable).IsAssignableFrom(held) ? held : null;
 
         /// <summary>
-        /// Whether an item of a list of <c>object</c> of type <paramref name="held"/> reads back: a row of a class, which
-        /// the list writes as a row of its own type. Not a value of any value type (a number, a struct: it read back as
-        /// its default), not a string (read back as a bare <c>object</c>, ISS-218), not a collection
-        /// (<see cref="CollectionInObject"/>, ISS-217).
+        /// Whether a value of type <paramref name="held"/> may be written where an <c>object</c> is declared, an item of a
+        /// list of <c>object</c> or an <c>object</c> property: an object of a class, which is written as a row of its own
+        /// type, by its public properties, and read back by the type its page holds. Not a value of any value type (a
+        /// number, a struct: it read back as its default, or null), not a string (read back as a bare <c>object</c>,
+        /// ISS-218, or threw, ISS-219), not a collection (<see cref="CollectionInObject"/>, ISS-217, ISS-201). A class
+        /// whose state isn't in its public settable properties reads back without it (ISS-222). An <c>object</c>
+        /// property whose <c>[GenericTypeProperty]</c> names a type holds a value of that type instead.
         /// </summary>
-        internal static bool ReadsBackAsListRow(Type held) =>
+        internal static bool ReadsBackFromObject(Type held) =>
             !held.IsValueType && held != typeof(string) && CollectionInObject(held) == null;
 
         /// <summary>

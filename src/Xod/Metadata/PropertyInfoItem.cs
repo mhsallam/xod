@@ -106,7 +106,6 @@ namespace Xod
         public bool IsNotMapped { get; set; }
         public bool IsMarkup { get; set; }
         public bool IsReadOnly { get; set; }
-        public bool IsInherited { get; set; }
         public bool IsIndexed { get; set; }
 
         public bool IsAutonumber { get; set; }
