@@ -451,6 +451,13 @@ changed since 00:06, and the session that wrote them was idle, so the port went 
   left it. Not investigated; filed as `ISS-116`. The change hides it for an update-only workload (no snapshot
   in 180 s), not for a workload that changes keys.
 
+  Run again on 2026-11-21, on the tree at `1e6bf26`, for 900 s with `--change-keys` (each update also moves the row
+  to another category, an indexed key, so the snapshot falls due): 6.97M updates in 891 commits, 568M reads, the
+  data check passed. Three commits took 239-277 ms, about every 4.5 minutes (the snapshot of a 208 MB index
+  file), and a read waited as long; every other commit took 31 ms or less. The 7.9 s commit wasn't seen, and the
+  snapshot runs in the time `6624e12` measured: `ISS-116` is closed as not reproduced. The read wait during a
+  snapshot is `ISS-221`.
+
 ### 6.8 Against the overall review (2026-11-14)
 
 The review of `7ac53ae` (`REVIEW-2026-11-14-overall.md`) filed four issues in the areas this change touches. The

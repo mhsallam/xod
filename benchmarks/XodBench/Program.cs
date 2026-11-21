@@ -40,6 +40,7 @@ public class Program
                 case "--sample-seconds" when i + 1 < args.Length: options.SampleSeconds = int.Parse(args[++i]); break;
                 case "--seconds" when i + 1 < args.Length: options.Seconds = int.Parse(args[++i]); break;
                 case "--hot-rows" when i + 1 < args.Length: options.HotRows = long.Parse(args[++i]); break;
+                case "--change-keys": options.ChangeKeys = true; break;
                 case "--readers" when i + 1 < args.Length: options.Readers = int.Parse(args[++i]); break;
                 case "--writers" when i + 1 < args.Length: options.Writers = int.Parse(args[++i]); break;
                 case "--flush-ms" when i + 1 < args.Length: options.FlushMs = int.Parse(args[++i]); break;

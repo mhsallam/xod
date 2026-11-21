@@ -29,6 +29,10 @@ public static class StressRunner
         public int Readers = 8;
         public int Writers = 1;
         public int FlushMs = 1_000;
+
+        /// <summary>Soak: each update also moves the row to the next category, an indexed key, so the index log grows
+        /// and its snapshot falls due during the run (an update of Price alone changes no key, ISS-116).</summary>
+        public bool ChangeKeys;
         public int PayloadChars = 256;
         public double MinFreeGb = 10;
         public string Out;
@@ -226,7 +230,9 @@ public static class StressRunner
             writers = o.Writers,
             flushMs = o.FlushMs,
             reads = "Find by primary key, uniform over the hot rows",
-            writes = "Find, then Update of Price, uniform over the hot rows; one Flush (commit) every flushMs",
+            writes = o.ChangeKeys
+                ? "Find, then Update of Price and CategoryId (an indexed key), uniform over the hot rows; one Flush (commit) every flushMs"
+                : "Find, then Update of Price, uniform over the hot rows; one Flush (commit) every flushMs",
             durability = nameof(DurabilityMode.Buffered),
             storage = nameof(StorageFormat.Xml),
             indexing = !o.NoIndex,
@@ -500,6 +506,7 @@ public static class StressRunner
                     if (row == null) { writerMisses++; continue; }
 
                     row.Price += 0.5;
+                    if (o.ChangeKeys) row.CategoryId = row.CategoryId % 200 + 1;
                     long t0 = Stopwatch.GetTimestamp();
                     bool written;
                     if (o.TestDropEveryNthUpdate > 0 && ++n % o.TestDropEveryNthUpdate == 0)
