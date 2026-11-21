@@ -75,32 +75,12 @@ namespace Xod.Engines.Xml
 
             if (prop.ReferenceType == PropertyReferenceType.Children)
             {
-                PropertyInfoItem childParentPropItem = ChildParentProperty(prop, type, childType);
+                var (childParentPropItem, parentKeys) = ListRelation(prop, type, childType);
 
-                var parentKeys = childParentPropItem?.ParentKeys;
-                if (parentKeys == null || !parentKeys.Any())
-                {
-                    var parentPkProp = propertyService.Properties(type.FullName).FirstOrDefault(s => s.IsPrimaryKey);
-                    if (parentPkProp != null)
-                    {
-                        var conventionChildKey = propertyService.Properties(childType.FullName)
-                            .FirstOrDefault(s => ValueHelper.IsScalarType(s.PropertyType) &&
-                                s.PropertyName.Equals($"{type.Name}{parentPkProp.PropertyName}", StringComparison.OrdinalIgnoreCase));
-                        if (conventionChildKey != null)
-                        {
-                            parentKeys = new List<ParentKeyAttribute>
-                            {
-                                new ParentKeyAttribute(conventionChildKey.PropertyName, parentPkProp.PropertyName)
-                            };
-                        }
-                    }
-                }
-
-                if (childParentPropItem != null || (parentKeys != null && parentKeys.Any()))
+                if (childParentPropItem != null || parentKeys.Count > 0)
                 {
                     foreach (var child in children)
                     {
-                        if (parentKeys != null)
                         {
                             foreach (var parentKeyPropAtt in parentKeys)
                             {
@@ -128,7 +108,9 @@ namespace Xod.Engines.Xml
                             }
                         }
 
-                        string refCode = SetChildItem(childType, child, prop, GetPrimaryValues(childType, child), lazyLoad, writeTrack);
+                        string refCode = SetChildItem(childType, child, prop, GetPrimaryValues(childType, child), out bool linked, lazyLoad, writeTrack);
+                        if (linked && refCode != null && writeTrack != null)
+                            (writeTrack.LinkedChildren ??= new()).Add((childType, refCode, prop));
                         if (refCode != null)
                         {
                             var xpe = new XElement(childType.Name, refCode);
@@ -243,8 +225,11 @@ namespace Xod.Engines.Xml
         private bool ListLinksStoredRows(Type childType) =>
             propertyService.Properties(childType.FullName).Any(s => s.IsPrimaryKey);
 
-        private string SetChildItem(Type type, object item, PropertyInfoItem prop, Dictionary<string, object> itemPrimarySets, bool lazyLoad = false, ReadWriteTrack writeTrack = null)
+        // The code of the row a child of a [Children] list is: its stored row, found by its key (linked), else a row
+        // created for it.
+        private string SetChildItem(Type type, object item, PropertyInfoItem prop, Dictionary<string, object> itemPrimarySets, out bool linked, bool lazyLoad = false, ReadWriteTrack writeTrack = null)
         {
+            linked = true;
             if (itemPrimarySets != null && itemPrimarySets.Count > 0)
             {
                 var pkProps = propertyService.Properties(type.FullName).Where(s => s.IsPrimaryKey).ToList();
@@ -273,6 +258,7 @@ namespace Xod.Engines.Xml
                 }
             }
 
+            linked = false;
             return Create(type, item, lazyLoad, writeTrack, via: prop.ReferenceType == PropertyReferenceType.Children ? prop : null);
         }
 

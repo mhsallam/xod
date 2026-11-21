@@ -540,7 +540,8 @@ namespace Xod.Engines.Xml
                                     // An entry whose row isn't there is left out, by design (ISS-210): XOD makes such
                                     // entries itself. A dropped table's rows go without the rows that name them, a row
                                     // deleted leaves the lists of the rows that aren't its parent, and a child with no
-                                    // parent property leaves its entry after its delete (ISS-095), as 2.0 did for any. Not damage to report, unlike a page a table
+                                    // parent property leaves its entry after its delete when its parent's class isn't one the context can find
+                                    // (XmlEngine.ListingRelations, ISS-095), and 2.0 left any child's. Not damage to report, unlike a page a table
                                     // names (RequirePage) or a row an index names (IndexedRawRow), which XOD keeps in step.
                                     if (rawChildRow == null)
                                         return null;

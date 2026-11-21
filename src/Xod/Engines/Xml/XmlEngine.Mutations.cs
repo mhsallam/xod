@@ -278,6 +278,16 @@ namespace Xod.Engines.Xml
                         // wrote for the row's relations is taken back by the statement's undo if the check refuses.
                         ValidateNewRow(type, item);
 
+                        // A stored child the row's [Children] list linked may not be another parent's: a child is listed
+                        // by one parent. Linked, it stayed in its parent's list too, and either parent's delete took it
+                        // (ISS-194). Refused as a child whose own parent key names another parent is (ParseChildren),
+                        // before the row is on its page; no stored row was changed. A parent's update moves a child
+                        // instead (UpdateRelatedRows, ISS-202), as it did.
+                        if (itemCreateTrack.LinkedChildren != null)
+                            foreach (var (childType, childCode, list) in itemCreateTrack.LinkedChildren)
+                                if (ListedByAnotherParent(type, list, null, itemPath, childType, childCode))
+                                    exceptionService.Throw(new ReservedChildException());
+
                         long tOpenPage = WriteDiagnostics.Begin();
                         if (tablePageElement == null)
                         {
@@ -729,6 +739,7 @@ namespace Xod.Engines.Xml
                             indexService.ReplaceRowKeys(type, rawRow, rowItem, itemCode);
                             var newRowWrapper = new XElement("Row", new XAttribute("code", rowCode), xNewRow);
                             ioService.SpliceRowInRawPage(pageFileName, startOffset, byteLen, newRowWrapper, rowCode, out _);
+                            UnlinkFromParentsLeft(type, xOldRow, xNewRow, itemCode);
                         }
 
                         updated = true;
@@ -799,6 +810,7 @@ namespace Xod.Engines.Xml
                         {
                             indexService.ReplaceRowKeys(type, row, rowItem, itemCode);
                             row.ReplaceNodes(xNewRow);
+                            UnlinkFromParentsLeft(type, xOldRow, xNewRow, itemCode);
                         }
                         else
                         {
@@ -807,9 +819,10 @@ namespace Xod.Engines.Xml
                             // (ISS-180, ISS-130). The update had a rule of its own, for lists alone: a single
                             // keyless object kept the row it replaced, a cascading reference set to null kept its row.
                             var keptCodes = OwnedRows(type, xNewRow).Select(s => s.Code).ToHashSet();
-                            foreach (var (droppedType, droppedCode) in OwnedRows(type, row.Element(type.Name)).ToList())
+                            foreach (var (droppedType, droppedCode, droppedList) in OwnedRows(type, row.Element(type.Name)).ToList())
                             {
-                                if (!keptCodes.Contains(droppedCode))
+                                if (!keptCodes.Contains(droppedCode) &&
+                                    !ChildOfAnotherParent(type, droppedList, xOldRow, itemCode, droppedType, droppedCode))
                                     DeleteByItemCode(droppedType, droppedCode, isCascade: false, ownTrigger: true);
                             }
 
@@ -822,23 +835,12 @@ namespace Xod.Engines.Xml
                                 s.ReferenceType != PropertyReferenceType.Complex &&
                                 s.ReferenceType != PropertyReferenceType.SelfForeign);
 
-                            foreach (var propRefProp in propRefProps)
-                            {
-                                if (propRefProp.ReferenceType == PropertyReferenceType.Parent)
-                                {
-                                    // The old parent is the one the stored row belongs to (ISS-202), by the rule the delete's
-                                    // unlink takes (StoredParentCode): the object the update was given holds none when the
-                                    // child was read on its own, so the old parent was never found, kept the child listed,
-                                    // and deleted it with itself. The new row names the parent the write linked it to.
-                                    string oldParentCode = StoredParentCode(type, xOldRow, propRefProp);
-                                    if (oldParentCode != null && oldParentCode != StoredParentCode(type, xNewRow, propRefProp))
-                                        RemoveChildEntry(RowByItemCode(propRefProp.PropertyType, oldParentCode), propRefProp.PropertyType, type, itemCode);
-                                    continue;
-                                }
-
-                                // The other relations: their rows are written after the row, changed or not
-                                // (UpdateRelatedRows).
-                            }
+                            // The old parent is the one the stored row belongs to (ISS-202), by the rule the delete's
+                            // unlink takes (StoredParentCode): the object the update was given holds none when the child
+                            // was read on its own, so the old parent was never found, kept the child listed, and deleted it
+                            // with itself. The new row names the parent the write linked it to. The other relations: their
+                            // rows are written after the row, changed or not (UpdateRelatedRows).
+                            UnlinkFromParentsLeft(type, xOldRow, xNewRow, itemCode);
                         }
                     }
 
@@ -1415,14 +1417,13 @@ namespace Xod.Engines.Xml
 
             // Every type with a relation: a row owns its keyless rows and its children whatever its properties'
             // Cascade says (OwnedRows), and a child is taken out of its parent's list. The gate was a flag for a cascading or parent property, so a
-            // plain keyless list was never looked at (ISS-187).
-            if (meta == null || !meta.IsStandalone)
-            {
-                if (cascadeChildren)
-                    CascadeDelete(type, rawRow);
-                if (!isCascade)
-                    RemoveFromParentElements(type, rawRow, itemCode);
-            }
+            // plain keyless list was never looked at (ISS-187). A class with no relations of its own that a parent lists
+            // is a child too (ISS-095: a child with no parent property was left in its parent's list).
+            bool hasRelations = meta == null || !meta.IsStandalone;
+            if (hasRelations && cascadeChildren)
+                CascadeDelete(type, rawRow, itemCode);
+            if (!isCascade && (hasRelations || ListingRelations(type).Count > 0))
+                RemoveFromParentElements(type, rawRow, itemCode);
 
             if (trigger != null)
                 AfterAction?.Invoke(this, trigger);
@@ -1433,12 +1434,19 @@ namespace Xod.Engines.Xml
         /// The one cascade (ISS-130): each row a deleted row owns (<see cref="OwnedRows"/>) is deleted by its code, with
         /// its own trigger.
         /// </summary>
-        private void CascadeDelete(Type type, XElement rawRow)
+        private void CascadeDelete(Type type, XElement rawRow, string itemCode)
         {
             XElement entity = rawRow?.Element(type.Name) ?? rawRow?.Elements().FirstOrDefault();
-            foreach (var (childType, code) in OwnedRows(type, entity).ToList())
-                DeleteByItemCode(childType, code, isCascade: true, ownTrigger: true);
+            foreach (var (childType, code, list) in OwnedRows(type, entity).ToList())
+                if (!ChildOfAnotherParent(type, list, entity, itemCode, childType, code))
+                    DeleteByItemCode(childType, code, isCascade: true, ownTrigger: true);
         }
+
+        // A child two parents list goes with the one its row names, not with the other (ISS-208: a database written before
+        // TASK-100 can list a child twice). Asked of the rows a delete or an update takes, the children alone.
+        private bool ChildOfAnotherParent(Type type, PropertyInfoItem list, XElement entity, string itemCode, Type childType, string code) =>
+            list?.ReferenceType == PropertyReferenceType.Children && !string.IsNullOrEmpty(itemCode) &&
+            ListedByAnotherParent(type, list, entity, itemCode, childType, code);
 
         /// <summary>
         /// The rows a stored row owns (ISS-187): the one rule for the rows its delete takes with it
@@ -1460,7 +1468,7 @@ namespace Xod.Engines.Xml
         /// doesn't keep; the update read the stored kinds, for lists alone. Each row's type is the property's, or for an
         /// <c>object</c> the one its page holds; an entry without a code is found by the key it carries.
         /// </summary>
-        private IEnumerable<(Type Type, string Code)> OwnedRows(Type type, XElement entity)
+        private IEnumerable<(Type Type, string Code, PropertyInfoItem List)> OwnedRows(Type type, XElement entity)
         {
             if (entity == null)
                 yield break;
@@ -1507,7 +1515,7 @@ namespace Xod.Engines.Xml
                     if (string.IsNullOrEmpty(code) || !code.Contains('.'))
                         code = CodeByEntryKeys(childType, entry);
                     if (code != null)
-                        yield return (childType, code);
+                        yield return (childType, code, refType == "children" ? prop : null);
                 }
             }
         }
@@ -1534,67 +1542,25 @@ namespace Xod.Engines.Xml
             return rowCode == null ? null : $"{row.Page.GetFileCode()}.{rowCode}";
         }
 
-        /// <summary>
-        /// The parent a stored child row belongs to through <paramref name="parentProp"/>, as an item code
-        /// (<c>page.row</c>), or null: the parent its <c>refType="parent"</c> element names, else the one its stored
-        /// parent key values find (a row that names none: an older version's, or one written with no parent found).
-        /// The one rule for a row's parent, for the delete's unlink and the update's (ISS-202). <paramref name="row"/>
-        /// is the row element or its entity.
-        /// </summary>
-        private string StoredParentCode(Type type, XElement row, PropertyInfoItem parentProp)
-        {
-            XElement entity = row?.Element(type.Name) ?? row;
-            XElement named = entity?.Element(parentProp.PropertyName);
-            if (named != null && named.Attribute("refType")?.Value == "parent" && !string.IsNullOrEmpty(named.Value))
-                return named.Value;
-            XRow byKeys = ParentRowByStoredKeys(type, row, parentProp);
-            return byKeys?.Row == null ? null : $"{byKeys.Page.GetFileCode()}.{byKeys.Row.Attribute("code").Value}";
-        }
-
-        // The parent a stored row's parent key values find, or null.
-        private XRow ParentRowByStoredKeys(Type type, XElement rawRow, PropertyInfoItem parRefProp)
-        {
-            if (rawRow == null || parRefProp.ParentKeys == null)
-                return null;
-            var parentPrmVals = new Dictionary<string, object>();
-            foreach (var pk in parRefProp.ParentKeys)
-            {
-                var pkProp = propertyService.Properties(type.FullName)
-                    .FirstOrDefault(s => s.PropertyName == pk.LocalProperty);
-                if (pkProp != null)
-                {
-                    string valStr = rawRow.Element(type.Name)?.Element(pkProp.PropertyName)?.Value
-                        ?? rawRow.Element(pkProp.PropertyName)?.Value
-                        ?? rawRow.Element(type.Name)?.Attribute(pkProp.PropertyName)?.Value
-                        ?? rawRow.Attribute(pkProp.PropertyName)?.Value;
-                    if (!string.IsNullOrEmpty(valStr))
-                        parentPrmVals[pk.RemoteProperty] = ValueHelper.ParseScalar(pkProp.PropertyType, valStr);
-                }
-            }
-            if (parentPrmVals.Count == 0)
-                return null;
-            object parent = SelectItemsByExample(parRefProp.PropertyType, PopulateItemProperties(parRefProp.PropertyType, parentPrmVals), "*").FirstOrDefault();
-            return parent == null ? null : GetRow(parRefProp.PropertyType, parent);
-        }
-
         // A parent lists a child by its item code, "page.row" (XmlEngine.Relations, ParseChildren); the bare row code
         // matched no entry, so a delete through here left the child listed (ISS-088).
         /// <summary>
         /// Takes a deleted row out of the lists of the parents that hold it, for every delete path (by item code, by
         /// a scan) and the statement undo: the one unlink. The parent is the one the row belongs to
-        /// (<see cref="StoredParentCode"/>); when the parent the row names doesn't list it, the one its parent keys
-        /// find is tried too. A child with no parent property names none, so nothing finds its parent here (ISS-095).
+        /// (<see cref="StoredParentCode"/>), through every list that can list it (<see cref="ListingRelations"/>);
+        /// when the parent the row names doesn't list it, the one its parent keys find is tried too. A child with no parent
+        /// property is found by its parent keys (ISS-095: it names no parent type, and nothing found its parent).
         /// </summary>
         private void RemoveFromParentElements(Type type, XElement rawRow, string itemCode)
         {
-            foreach (var parRefProp in propertyService.Properties(type.FullName).Where(s => s.ReferenceType == PropertyReferenceType.Parent))
+            foreach (var relation in ListingRelations(type))
             {
-                string parentCode = StoredParentCode(type, rawRow, parRefProp);
-                if (parentCode != null && RemoveChildEntry(RowByItemCode(parRefProp.PropertyType, parentCode), parRefProp.PropertyType, type, itemCode))
+                string parentCode = StoredParentCode(type, rawRow, relation);
+                if (parentCode != null && RemoveChildEntry(RowByItemCode(relation.ParentType, parentCode), relation.ParentType, type, itemCode))
                     continue;
-                XRow byKeys = ParentRowByStoredKeys(type, rawRow, parRefProp);
+                XRow byKeys = ParentRowByStoredKeys(type, rawRow, relation);
                 if (byKeys != null)
-                    RemoveChildEntry(byKeys, parRefProp.PropertyType, type, itemCode);
+                    RemoveChildEntry(byKeys, relation.ParentType, type, itemCode);
             }
         }
     }

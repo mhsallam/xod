@@ -680,6 +680,34 @@ namespace Xod.Services
             return Array.Empty<PropertyInfoItem>();
         }
 
+        /// <summary>The count of classes loaded in this process. A class is only ever added (LoadType, once per class),
+        /// so an equal count is the same set: a cache of what the loaded classes declare is kept by it.</summary>
+        internal int LoadedTypeCount => properties.Count;
+
+        private static int childrenListsLoaded = -1;
+        private static Dictionary<Type, (Type Parent, PropertyInfoItem List)[]> childrenListsByItem = new();
+
+        /// <summary>
+        /// The <c>[Children]</c> lists of the classes loaded in this process whose items are <paramref name="childType"/>,
+        /// with the class that declares each: the lists that can list a row of it.
+        /// </summary>
+        internal IReadOnlyList<(Type Parent, PropertyInfoItem List)> ChildrenListsOf(Type childType)
+        {
+            lock (locker)
+            {
+                if (childrenListsLoaded != properties.Count)
+                {
+                    childrenListsByItem = properties.Values
+                        .SelectMany(list => list)
+                        .Where(p => p.ReferenceType == PropertyReferenceType.Children && p.CollectionItemType != null && p.Type != null)
+                        .GroupBy(p => p.CollectionItemType)
+                        .ToDictionary(g => g.Key, g => g.Select(p => (p.Type, p)).ToArray());
+                    childrenListsLoaded = properties.Count;
+                }
+                return childrenListsByItem.TryGetValue(childType, out var lists) ? lists : Array.Empty<(Type, PropertyInfoItem)>();
+            }
+        }
+
         /// <summary>
         /// The type an <c>object</c> property's <c>[GenericTypeProperty]</c> names for <paramref name="item"/>: the registered
         /// type whose full name the named property holds, or null (no such property, a null name, a name no type has). The

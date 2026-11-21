@@ -414,8 +414,8 @@ namespace Xod.Tests
             Assert.DoesNotContain("0deadbeef", PageText<NavKeyParent>(path));
         }
 
-        // ISS-095 (named, not fixed): a child with no parent property names no parent in its row, so its own delete
-        // leaves its entry in the parent's list. The parent reads the children that are there.
+        // ISS-095: a child with no parent property, deleted on its own, leaves its parent's list (XodListedChildTests). The
+        // parent reads the children that are there.
         [Fact]
         public void A_child_with_no_parent_property_deleted_on_its_own_is_not_read_as_its_parent_s()
         {

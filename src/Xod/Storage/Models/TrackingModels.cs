@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Reflection;
 
 namespace Xod
@@ -28,5 +29,11 @@ namespace Xod
         /// </summary>
         public PropertyInfoItem Via { get; set; }
         public Guid ReadId { get; set; }
+
+        /// <summary>
+        /// The stored children this row's <c>[Children]</c> lists linked as it was written, each by its code with its list:
+        /// a new row refuses one another parent lists (XmlEngine.AddToPage, ISS-194).
+        /// </summary>
+        public List<(Type Type, string Code, PropertyInfoItem List)> LinkedChildren { get; set; }
     }
 }

@@ -29,7 +29,11 @@ records it. The last release: [2.1.0](RELEASE-NOTES-2.1.0.md).
 - **A map's keys and values must be types XOD stores as text**: a number, bool, char, string, enum, Guid, date or time. A class with a `Dictionary<string, object>`, or a map of a class, an interface or a `Uri`, is refused when it is first used; each such value read back null, and an `object` key made every read throw. A database written with such a map can't read that table until the property is changed: declared `Dictionary<string, string>`, it reads the entries back as their text. ([`PLAN-095`](plans/PLAN-095-what-an-object-holds-a-keyed-row-in-a-list-of-object-the-cli-password.md))
 - **`[Inherited]`, `LazyLoadFilter` and `ReservedPropertyType` are obsolete.** They did nothing; a build that uses them warns. ([`PLAN-095`](plans/PLAN-095-what-an-object-holds-a-keyed-row-in-a-list-of-object-the-cli-password.md))
 
+- **A parent inserted with a child another parent lists is refused** with `ReservedChildException`, as a child whose own parent key names another parent is. The child was linked and stayed in its old parent's list too, so deleting either parent deleted it. To move a child, update the new parent, or the child's parent key. ([`PLAN-096`](plans/PLAN-096-the-parent-that-lists-a-child.md))
+
 ## Fixed
+
+- **A child with no parent property leaves its parent's list when it is deleted, or moved by its parent key.** Its entry stayed. A parent's delete keeps a child whose row names another parent, which a database written by an earlier version can list twice. ([`PLAN-096`](plans/PLAN-096-the-parent-that-lists-a-child.md))
 
 - **A `List<object>` holding a stored row can be inserted and updated.** The row was created again, and the insert or the parent's update threw `ReservedPrimaryKeyException`; it is linked now, as in a list of its own type. ([`PLAN-095`](plans/PLAN-095-what-an-object-holds-a-keyed-row-in-a-list-of-object-the-cli-password.md))
 

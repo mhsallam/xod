@@ -11,8 +11,8 @@ namespace Xod.Tests
     /// ISS-210, closed as designed: a relation's stored row code that finds no row is a state XOD's own operations
     /// make, and the reads that leave it out give the right answer. A table dropped (<c>Drop&lt;T&gt;</c>) deletes its
     /// rows without touching the rows that name them; a row deleted leaves the references to it (only a child is taken
-    /// out of its parent's list, and not a child with no parent property: ISS-095); and XOD 2.0 left any child's entry
-    /// in its parent's list after the child's delete. So the list reader leaves such an entry out, a reference with a <c>[ForeignKey]</c> is found again by its
+    /// out of its parent's list; a child with no parent property too since ISS-095, when the context can find its parent's
+    /// class); and XOD 2.0 left any child's entry in its parent's list after the child's delete. So the list reader leaves such an entry out, a reference with a <c>[ForeignKey]</c> is found again by its
     /// key, and one without reads as null. These pin that: a read that made such a code an error would fail them.
     /// </summary>
     public class XodDanglingRelationTests : IDisposable
