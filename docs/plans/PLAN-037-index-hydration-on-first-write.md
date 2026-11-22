@@ -194,3 +194,21 @@ That does not flip the card yet (SQLite 2.671 ms). The remaining ~15 ms is in th
 insert-and-commit path, not in the index load: the index is now read lazily and the freshness check is
 free, so the next measurement should instrument `EnsureIndexHydrated`'s remaining work, the page
 append and the commit flush separately before any further change.
+
+## 12. Measured again (2026-11-22): the first insert is no longer the cost
+
+On the 250 MB XML data set (100k rows, buffered, 512 KB pages), one machine, the harness's own rows:
+
+| | open | first insert | first flush |
+| :--- | ---: | ---: | ---: |
+| a fresh process, after the seed (as the harness runs) | 7.3-20.8 ms | 18.4-20.7 ms | 4.4-9.7 ms |
+| the same, with every code path run once before on a small database | 3.7-6.7 ms | 2.8-3.3 ms | 1.8-2.1 ms |
+
+The harness's `coldOpenInsertMs` is 25.7-26.7 ms (three runs). Most of it is code running for the first time in the
+process; with that taken out, the first insert, which this plan is about, costs about 3 ms, and the open and the flush
+about 6 ms between them. A bucketed index (section 5) could save part of the 3 ms at most, so it can't bring the card to
+the 3 ms of the goal: the plan's premise, a 50 ms first insert, no longer holds after section 11. Not built; the
+decision on what, if anything, replaces it is open (`TASK-042`).
+
+Found on the way: `coldOpenInsertMs` was 1,612 ms, because a buffered range saved its index before its pages
+(`ISS-229`, fixed).
