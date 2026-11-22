@@ -937,10 +937,15 @@ namespace Xod.Engines.Xml
                         created++;
                     }
                     return created;
-                });
-                // The batch's pages are on disk and its indexes not yet (ISS-043's crash window).
+                }, out bool written);
+                // The batch has ended: written (its pages on disk and its indexes not yet, ISS-043's crash window), or
+                // joined the buffer (buffered mode, IOService.EndBatch).
                 FaultInjection.Step("batch-written");
-                indexService.SaveAfterRowsWritten(null);
+                // Its indexes are saved now only after its pages: the flush saves them after the pages otherwise
+                // (FlushToDisk). Saved before its pages, an index was older than them, and the next open, finding a
+                // page newer than it, built it again from every page (IndexService.TryLoadFromDiskCore).
+                if (written)
+                    indexService.SaveAfterRowsWritten(null);
                 return count;
             });
         }
@@ -1146,8 +1151,13 @@ namespace Xod.Engines.Xml
         // (IOService.EndBatchUnwritten, ISS-177), before the statement's undo: it used to be ended in a finally, so a
         // failed statement wrote what it had done before its undo put the files back, and a write failing there
         // replaced the statement's own exception with the write's. Not open: the body runs as it is.
-        private T InBatch<T>(bool open, Func<T> body)
+        private T InBatch<T>(bool open, Func<T> body) => InBatch(open, body, out _);
+
+        // written: the batch was written when it ended (IOService.EndBatch); false when it joined the buffer, or wasn't
+        // opened here.
+        private T InBatch<T>(bool open, Func<T> body, out bool written)
         {
+            written = false;
             if (!open)
                 return body();
             ioService.BeginBatch();
@@ -1161,7 +1171,7 @@ namespace Xod.Engines.Xml
                 ioService.EndBatchUnwritten();
                 throw;
             }
-            ioService.EndBatch();
+            written = ioService.EndBatch();
             return result;
         }
 

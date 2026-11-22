@@ -3,7 +3,7 @@
 - **Task ID**: `TASK-114`
 - **Status**: Done (2026-11-22)
 - **Issues**: `ISS-089`, `ISS-090`, `ISS-062`, `ISS-091` resolved; `ISS-131`, `ISS-133`, `ISS-176`, `ISS-178` resolved in
-  the other modes too; `ISS-226` filed and resolved; `ISS-227` filed
+  the other modes too; `ISS-226` filed and resolved; `ISS-227` filed; `ISS-229` (a regression it made) resolved
 - **Related**: `PLAN-067` (the statement savepoint in direct mode), `PLAN-053` (the created rows' undo)
 
 ## 1. The cause
@@ -118,3 +118,7 @@ to (`ISS-226`). `ForgetCachedFileUnlocked` is now the one removal, and `CacheFil
   in buffered mode (half a microsecond each) and about 6% in a transaction. A statement uses the one savepoint again,
   rather than allocating one.
 - **The gate**, and the suite on Linux.
+- **Missed, and fixed after the commit (`ISS-229`):** the cost measured above left out a cold open after a buffered
+  range. The range still saved its indexes at its end, before the pages now waiting in the buffer, so the next open
+  built them again from every page (`coldOpenInsertMs` 1,612 ms at 250 MB, against about 26 ms). The range now saves
+  them only when its batch was written; otherwise the flush saves them after the pages.

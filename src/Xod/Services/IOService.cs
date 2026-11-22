@@ -169,17 +169,21 @@ namespace Xod.Services
         /// savepoint is held in memory (buffered mode: a range, a delete), it joins the buffer instead, for the flush
         /// to write: nothing of the statement reaches the disk before it ends (<see cref="CacheSavepoint"/>). It was
         /// written at once, in the middle of the statement, and a failure after it left the statement on disk.
+        /// True when it was written: what follows a batch's write (a range's index save) waits for the flush otherwise.
         /// </summary>
-        internal void EndBatch()
+        internal bool EndBatch()
         {
             lock (syncLock)
             {
                 if (!OutermostBatchEndsUnlocked())
-                    return;
+                    return false;
                 if (cacheSavepoint != null)
+                {
                     BatchJoinsBufferUnlocked();
-                else
-                    FlushPending(dirtyBatchFiles, dirtyBatchRawPages, batchDeletes);
+                    return false;
+                }
+                FlushPending(dirtyBatchFiles, dirtyBatchRawPages, batchDeletes);
+                return true;
             }
         }
 

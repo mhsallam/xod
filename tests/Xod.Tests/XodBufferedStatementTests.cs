@@ -424,6 +424,26 @@ namespace Xod.Tests
                 Assert.Empty(Files(path, "*AtomicNote*"));
         }
 
+        // A buffered range's pages wait for the flush, and so does its index, which the flush writes after them: saved at
+        // the range's end, the index was older than its pages, and the next open, finding a page newer than the index,
+        // built it again from every page (1.8 s at 250 MB, once per such range).
+        [Fact]
+        public void A_buffered_range_s_index_is_written_after_its_pages()
+        {
+            string path = NewPath("range-index-order", Mode.Buffered);
+            using (var db = new XodContext(path, options: Options(Mode.Buffered)))
+            {
+                db.InsertRange(Enumerable.Range(1, 200).Select(i => new AtomicNote { Id = i, Text = "note " + i }).ToList());
+                db.Flush();
+            }
+            string dir = Path.GetDirectoryName(path)!;
+            DateTime index = File.GetLastWriteTimeUtc(Assert.Single(Directory.GetFiles(dir, "*AtomicNote.xidx")));
+            DateTime newestPage = Directory.GetFiles(dir, "*.xpag").Max(File.GetLastWriteTimeUtc);
+            Assert.True(index >= newestPage, "index " + index.ToString("O") + ", newest page " + newestPage.ToString("O"));
+            using (var reopened = new XodContext(path, options: Options(Mode.Buffered)))
+                Assert.Equal(new[] { "1:note 1", "200:note 200" }, NotesByKey(reopened, 1, 200));
+        }
+
         // Small pages: a range fills several, which were written as each was full (FlushFullPageInBatch). Refused at its
         // last item, it leaves its rows out, and no page file no table names.
         [Fact]
