@@ -2,7 +2,7 @@
 
 - **Task ID**: `TASK-115`
 - **Status**: Done (2026-11-27)
-- **Issues**: `ISS-216` resolved; `ISS-230` filed (found while writing SQL tests)
+- **Issues**: `ISS-216` resolved; `ISS-230` filed (found while writing SQL tests); `ISS-232` and `ISS-233` filed by the review of this change
 - **Related**: `PLAN-092`, `PLAN-094` (`TASK-110`: string-keyed sorted maps made with the ordinal comparer)
 
 ## 1. The cause
@@ -198,7 +198,7 @@ the comparer table.
       under the resolved comparer.
     - Query-by-example (`XmlEngine.Examples.cs` / `ElementMatch`) matches maps by their serialized XML ordinally, so a
       default-comparer example matches a row with a `comparer` attribute while the reverse does not, and entry keys compare
-      ordinally.
+      ordinally. Filed as `ISS-232`.
     - SQL `DISTINCT` / `GROUP BY` on MAP values (`SqlValues.ListKey`) keys by text form (entries), not comparer.
     - `conformance/format/read.mjs` ignores extra attributes on `collType="dictionary"` and still passes all fixtures.
     - Found while writing SQL parameter tests and filed separately: `ISS-230` (`SqlLexer.EndsOperand` omits
