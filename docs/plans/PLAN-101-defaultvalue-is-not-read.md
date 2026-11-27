@@ -1,8 +1,8 @@
 # PLAN-101: `[DefaultValue]` is not read, and its dead paths go
 
 - **Task ID**: `TASK-117`
-- **Status**: Proposed (2026-11-27). **Needs a decision first** (section 3): this plan carries out the recommended
-  option, and section 3 says what would change under the other.
+- **Status**: Done (2026-11-27). Option A decided 2026-11-27: `[DefaultValue]` is not a feature, since an
+  initializer in the class declaration already gives a property its default.
 - **Issues**: `ISS-118`; affects `ISS-161`
 - **Related**: `PLAN-060` (the schema manifest's `default`)
 
@@ -43,7 +43,7 @@ class holds (its initializer).**
 | Work | Remove dead code; docs | Assign the field in `PropertyService` from the attribute, convert its value to the property's type, and decide whether old rows should read 0 or 5 (they can't be told apart) |
 | `ISS-161` | Simpler: one rule, the initializer's | Two rules in the manifest |
 
-**Recommendation: A.** It changes no behaviour, since the paths it removes never ran. An initializer already does what
+**Decided: A** (2026-11-27). It changes no behaviour, since the paths it removes never ran. An initializer already does what
 `[DefaultValue]` suggests, and the reader already honours it. B would change what existing rows read as, with no way
 to tell which rows are affected. That is a data change disguised as a feature.
 
@@ -88,3 +88,19 @@ The behaviour doesn't change, so no test can be red against the code before. Wha
 - The decision recorded in this plan.
 - Option A carried out, the pin proven by breaking it, the gate green.
 - `ISS-118` resolved: "Not a feature: never read in any version; dead paths removed". `ISS-161`'s direction updated.
+
+## 8. As built (2026-11-27)
+
+- **The pin**: `XodStoredValueTests.DefaultValue_is_not_read_and_a_missing_value_reads_as_the_initializer`, in
+  direct and buffered mode. It writes rows under `[DefaultValue(5)]`, then takes two properties out of a row in the
+  page file, as a row written before they existed. A stored 0 reads 0. A missing property reads its initializer (3),
+  or 0 without one. **Proven by breaking**: with `DefaultValue` assigned from the attribute in `PropertyService`, as
+  option B would, both cases fail (`Expected: 0, Actual: 5`). Then the code was put back.
+- **Removed**: `PropertyInfoItem.DefaultValue`, `TypeMetadata.HasDefaultValueProperties` and `PropertyService`'s
+  `hasDefaults`, which also fed `isPureScalarStandalone`; that term was always true, so the fast writer and reader
+  choices don't move. Also the `StoredValue.IsLeftOut` clause, the `ReadBackOfMissing` branch, and the
+  `XmlEngine.Queries` read and two checks.
+- **Kept**: `ValueHelper.Default(Type)` / `Default<T>()`, public, now documented as helpers that storage doesn't use.
+- **Docs**: `MIGRATION-GUIDE.md` section 2. The site's attributes page gets the same sentence at the release, with
+  the other site docs.
+- The gate.

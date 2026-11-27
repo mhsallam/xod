@@ -29,7 +29,7 @@ The project's memory. `xod2` is the active rework of XOD; `xod` and `xod.core` a
 - [PLAN-098](plans/PLAN-098-a-statement-all-or-nothing-in-buffered-mode-and-a-transaction.md) - a statement all or nothing in buffered mode and in a transaction (2026-11-22, done): ISS-089, ISS-090, ISS-062, ISS-091 resolved; ISS-226 filed and resolved; ISS-227 filed
 - [PLAN-099](plans/PLAN-099-a-map-reads-back-under-its-own-comparer.md) - a map reads back under its own comparer (2026-11-27, proposed): ISS-216
 - [PLAN-100](plans/PLAN-100-benchmark-against-2.1.0.md) - the work since 2.1.0 measured against 2.1.0 (2026-11-27, proposed)
-- [PLAN-101](plans/PLAN-101-defaultvalue-is-not-read.md) - `[DefaultValue]` is not read, and its dead paths go (2026-11-27, proposed, awaits a decision): ISS-118
+- [PLAN-101](plans/PLAN-101-defaultvalue-is-not-read.md) - `[DefaultValue]` is not read, and its dead paths go (2026-11-27, done): ISS-118 resolved, not a feature
 - [PLAN-096](plans/PLAN-096-the-parent-that-lists-a-child.md) - the parent that lists a child (2026-11-21, done): ISS-095, ISS-194 resolved; ISS-208 in part; ISS-224 filed
 - [PLAN-095](plans/PLAN-095-what-an-object-holds-a-keyed-row-in-a-list-of-object-the-cli-password.md) - what an object holds, a keyed row in a list of object, the CLI password (2026-11-21, done): ISS-219, ISS-220, ISS-190 resolved; ISS-156 in part; ISS-222, ISS-223 filed
 - [PLAN-094](plans/PLAN-094-three-small-fixes-values-in-a-list-of-object-sorted-map-keys-the-crash-layer-s-claim.md) - three small fixes: values in a list of object, sorted map keys, the crash layer's claim (2026-11-21, done): ISS-218, ISS-157 resolved; ISS-216 in part; ISS-219, ISS-220 filed

@@ -15,6 +15,11 @@ namespace Xod.Helpers
         private static readonly ConcurrentDictionary<Type, Func<object>> FactoryCache = new();
         private static long _codeCounter = BitConverter.ToInt64(Guid.NewGuid().ToByteArray(), 0) & 0x0000_000F_FFFF_FFFFL;
 
+        /// <summary>
+        /// A new <typeparamref name="T"/> with each scalar property's <c>[DefaultValue]</c> set. A helper only: XOD's
+        /// storage doesn't read <c>[DefaultValue]</c> (ISS-118); a row that leaves a property out reads what a new
+        /// instance holds, so a property's initializer is how it gets a default.
+        /// </summary>
         public static T Default<T>() => (T)Default(typeof(T));
 
         public static Func<object> GetFactory(Type type)
@@ -52,6 +57,8 @@ namespace Xod.Helpers
             return GetFactory(type)();
         }
 
+        /// <summary>A new instance of <paramref name="type"/> with each scalar property's <c>[DefaultValue]</c> set; see
+        /// <see cref="Default{T}"/>.</summary>
         public static object Default(Type type)
         {
             object item = CreateInstance(type);

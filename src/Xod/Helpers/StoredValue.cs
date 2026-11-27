@@ -4,9 +4,9 @@ namespace Xod.Helpers
 {
     /// <summary>
     /// What a row stores for a scalar property, and what a read gives back. A read gives a property the row
-    /// leaves out the value it has without the row: its <c>DefaultValue</c> (for an element), or what a new
-    /// instance holds. So the writers leave a value out only when that is the value (ISS-060: an empty string
-    /// read back as null, 0 as a different DefaultValue, Guid.Empty as a new instance's Guid). An empty string
+    /// leaves out the value it has without the row: what a new instance holds (its initializer; XOD doesn't read
+    /// <c>[DefaultValue]</c>, ISS-118). So the writers leave a value out only when that is the value (ISS-060: an
+    /// empty string read back as null, Guid.Empty as a new instance's Guid). An empty string
     /// is then an empty element or attribute, and a null a new instance wouldn't hold is an element marked
     /// <c>nil="true"</c>. The index keys what a read gives back, from an object and from a row alike, so it
     /// agrees with the rows whichever way it was built (IndexService).
@@ -66,7 +66,6 @@ namespace Xod.Helpers
             // The values the writers may leave out, as 2.0 wrote them; each only when a read gives it back,
             // so rows that read back as written are stored as before.
             bool mayLeaveOut =
-                (isTypeDefault && prop.DefaultValue != null && !prop.DefaultValue.Equals(ValueHelper.DefaultOf(effectivePropType))) ||
                 value switch
                 {
                     string s => s.Length == 0,
@@ -81,26 +80,15 @@ namespace Xod.Helpers
         }
 
         /// <summary>The value a read gives a property whose row leaves it out (XmlEngine.Read and the fast
-        /// row reader): an element's non-default <c>DefaultValue</c>, otherwise what a new instance holds, made as
-        /// the reader makes it (<see cref="ValueHelper.CreateInstance"/>: without a constructor when the type has
+        /// row reader): what a new instance holds, made as the reader makes it (<see cref="ValueHelper.CreateInstance"/>: without a constructor when the type has
         /// no parameterless one, so its strings hold null).</summary>
         internal static object ReadBackOfMissing(PropertyInfoItem prop)
         {
             if (prop.MissingValueKnown)
                 return prop.MissingValue;
 
-            object value;
-            if (prop.ValuePosition != ValuePosition.Attribute &&
-                prop.DefaultValue != null &&
-                !((object)prop.DefaultValue).Equals(ValueHelper.DefaultOf(prop.PropertyType)))
-            {
-                value = prop.DefaultValue;
-            }
-            else
-            {
-                Type owner = prop.Property?.ReflectedType ?? prop.Property?.DeclaringType;
-                value = prop.GetValue(ValueHelper.CreateInstance(owner));
-            }
+            Type owner = prop.Property?.ReflectedType ?? prop.Property?.DeclaringType;
+            object value = prop.GetValue(ValueHelper.CreateInstance(owner));
 
             prop.MissingValue = value;
             prop.MissingValueKnown = true;

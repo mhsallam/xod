@@ -117,7 +117,6 @@ namespace Xod
         internal object IncrementSetting { get; set; }
 
         public ValuePosition ValuePosition { get; set; }
-        public dynamic DefaultValue { get; set; }
 
         // What a read gives this property when its row leaves it out (Helpers.StoredValue).
         internal object MissingValue { get; set; }

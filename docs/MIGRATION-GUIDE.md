@@ -33,6 +33,9 @@ All classic XOD 1.x attributes work, with one exception, `[Crypto]` with no meth
 - `[Crypto(CryptoMethod.MD5)]`, `[Crypto(CryptoMethod.SHA1)]`, plus new `SHA256`, `SHA512`, and reversible `AES256`
 - `[Markup]`, `[Required]`, `[NotMapped]`, `[GenericTypeProperty("TypeName")]`
 
+`[DefaultValue]` (`System.ComponentModel`) is not read by XOD, in 1.x or 2.x. A value a row doesn't hold reads as a new
+instance of the class holds it, so give the property an initializer: `public int Count { get; set; } = 5;`.
+
 ### 2.1 Encrypted databases and `[Crypto]` values from 1.x
 
 - **A bare `[Crypto]` hashes with SHA256, not MD5.** In 1.x, `[Crypto]` with no method meant MD5. A 1.x model

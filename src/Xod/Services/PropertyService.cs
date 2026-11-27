@@ -614,7 +614,6 @@ namespace Xod.Services
                 p.TypeCategory == PropertyTypeCategory.Dictionary);
 
             bool hasAttrs = readArr.Any(p => p.ValuePosition == ValuePosition.Attribute);
-            bool hasDefaults = readArr.Any(p => p.DefaultValue != null && !p.DefaultValue.Equals(ValueHelper.DefaultOf(p.PropertyType)));
 
             bool validPkTypes = true;
             foreach (var primaryProp in pkArr)
@@ -630,7 +629,6 @@ namespace Xod.Services
             bool isPureScalarStandalone =
                 isStandalone &&
                 !hasAttrs &&
-                !hasDefaults &&
                 writeArr.All(p =>
                     p.TypeCategory == PropertyTypeCategory.None &&
                     p.ScalarKind != ScalarPropertyKind.None &&
@@ -655,7 +653,6 @@ namespace Xod.Services
                 IsStandalone = isStandalone,
                 IsPureScalarStandalone = isPureScalarStandalone,
                 HasAttributeProperties = hasAttrs,
-                HasDefaultValueProperties = hasDefaults,
                 HasValidPrimaryKeyTypes = validPkTypes,
                 Utf8EntityOpenTag = System.Text.Encoding.UTF8.GetBytes($"<{type.Name}>"),
                 Utf8EntityCloseTag = System.Text.Encoding.UTF8.GetBytes($"</{type.Name}>")

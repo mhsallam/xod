@@ -1,7 +1,7 @@
 // ISS-060: the writers left some values out of the row (an empty string, Guid.Empty, a default date or
-// interval, a type default under a different [DefaultValue], null), and a read then gave the property what it
-// has without the row (its DefaultValue, or what a new instance holds): "" read back as null, 0 as the
-// DefaultValue, Guid.Empty as a new instance's Guid. A value is now left out only when a read gives it back.
+// interval, null), and a read then gave the property what it has without the row (what a new instance holds):
+// "" read back as null, Guid.Empty as a new instance's Guid. A value is now left out only when a read gives it
+// back. XOD doesn't read [DefaultValue] (ISS-118): Count below reads back 0.
 using System;
 using System.Collections;
 using System.Collections.Generic;
@@ -12,7 +12,7 @@ using Xunit;
 
 namespace Xod.Tests
 {
-    // The document writer's path: an attribute and a [DefaultValue] keep it off the fast row writer.
+    // The document writer's path: an attribute keeps it off the fast row writer.
     public class StoredValues
     {
         public int Id { get; set; }
@@ -148,9 +148,55 @@ namespace Xod.Tests
     public class WithInt128Stats { public int Id { get; set; } public Int128 Name { get; set; } }
     public class WithStructSkipped { public int Id { get; set; } [NotMapped] public PointValue Point { get; set; } public string Name { get; set; } }
 
+    // ISS-118: [DefaultValue] isn't read, in any version; a property's initializer is what a missing value reads as.
+    public class DefaultAttributeValues
+    {
+        public int Id { get; set; }
+        [DefaultValue(5)] public int Count { get; set; }
+        [DefaultValue(5)] public int Seeded { get; set; } = 3;
+    }
+
     public class XodStoredValueTests
     {
         public static IEnumerable<object[]> Formats() => XodTextRoundTripTests.Formats();
+
+        // ISS-118: XOD doesn't read [DefaultValue] (no version did). A row that leaves a property out (written before
+        // the property existed) reads what a new instance holds: its initializer, or the type's default. A value
+        // stored at the type's default reads back as stored, whatever the attribute says.
+        [Theory]
+        [InlineData(DurabilityMode.Immediate)]
+        [InlineData(DurabilityMode.Buffered)]
+        public void DefaultValue_is_not_read_and_a_missing_value_reads_as_the_initializer(DurabilityMode durability)
+        {
+            string path = NewDatabase("default-attribute-" + durability);
+            var options = new DatabaseOptions { Durability = durability };
+            using (var db = new XodContext(path, options: options))
+            {
+                db.Insert(new DefaultAttributeValues { Count = 0, Seeded = 0 });
+                db.Insert(new DefaultAttributeValues { Count = 0, Seeded = 3 });
+            }
+            using (var db = new XodContext(path, options: options))
+            {
+                var stored = db.Find<DefaultAttributeValues>(v => v.Id == 1);
+                Assert.Equal(0, stored.Count);
+                Assert.Equal(0, stored.Seeded);
+            }
+
+            // Take both properties out of the second row, as a row written before they existed.
+            string page = Directory.GetFiles(Path.GetDirectoryName(path)!, "*.xpag").Single();
+            string text = File.ReadAllText(page);
+            const string row = "<Id>2</Id><Count>0</Count><Seeded>3</Seeded>";
+            Assert.Contains(row, text);
+            File.WriteAllText(page, text.Replace(row, "<Id>2</Id>"));
+
+            using (var db = new XodContext(path, options: options))
+            {
+                var missing = db.Find<DefaultAttributeValues>(v => v.Id == 2);
+                Assert.Equal(0, missing.Count);
+                Assert.Equal(3, missing.Seeded);
+                Assert.Equal(new[] { 0, 3 }, db.Select<DefaultAttributeValues>().OrderBy(v => v.Id).Select(v => v.Seeded).ToArray());
+            }
+        }
 
         private static string NewDatabase(string name)
         {

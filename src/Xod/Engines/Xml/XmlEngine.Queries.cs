@@ -205,8 +205,7 @@ namespace Xod.Engines.Xml
                         residualFilter == null &&
                         meta != null &&
                         meta.IsStandalone &&
-                        !meta.HasAttributeProperties &&
-                        !meta.HasDefaultValueProperties)
+                        !meta.HasAttributeProperties)
                     {
                         var codeArray = candidateCodes as string[] ?? candidateCodes.ToArray();
                         var hydrated = new T[codeArray.Length];
@@ -434,7 +433,7 @@ namespace Xod.Engines.Xml
             var meta = propertyService.GetMetadata(type);
             object item = ValueHelper.CreateInstance(type);
 
-            if (meta != null && meta.IsStandalone && !meta.HasAttributeProperties && !meta.HasDefaultValueProperties && track == null)
+            if (meta != null && meta.IsStandalone && !meta.HasAttributeProperties && track == null)
             {
                 var propMap = meta.ReadPropertyMap;
                 foreach (var e in element.Elements())
@@ -666,10 +665,6 @@ namespace Xod.Engines.Xml
                         if (value != null)
                             prop.SetValue(item, value);
                     }
-                }
-                else if (prop.DefaultValue != null && !prop.DefaultValue.Equals(ValueHelper.DefaultOf(prop.PropertyType)))
-                {
-                    prop.SetValue(item, prop.DefaultValue);
                 }
             }
 
