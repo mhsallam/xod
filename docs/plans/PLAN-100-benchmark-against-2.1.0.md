@@ -76,4 +76,25 @@ committed, clean pair of results: same harness, same machine, same session, both
 
 ## 6. Results
 
-Not run yet.
+### Pre-run expected moves (written before running the benchmark)
+
+The harness's flat, relational and concurrency suites do not run a loop of single-row buffered scalar `Insert` calls or
+an explicit transaction `Insert` loop (`bulkInsertMs` uses `InsertRange` in one statement; `coldOpenInsertMs` does one
+insert after a cold open), so `PLAN-098` section 4's `+10%` buffered scalar insert and `+6%` transaction insert probes
+do not have a 1:1 metric here; where the changed write paths do appear in the harness, the expected moves are:
+
+| Suite / scale | Metric | Expected move vs `v2.1.0` |
+|---|---|---|
+| flat / 250mb | `bulkInsertMs` | Within noise or slightly slower (`TASK-114` holds full pages in memory until `Flush()` instead of writing each page as it fills; one `InsertRange` statement, not 100k single inserts) |
+| flat / 250mb | `closeMs`, `sizeMB` | Within noise / unchanged |
+| flat / 250mb | `coldOpenInsertMs` | About the same as `v2.1.0` (~26 ms XML; `ISS-229` fixed) |
+| flat / 250mb | `pkLookup1000Ms`, `countLastMs`, `indexedQuery20Ms`, `deepPageMs` | Within noise |
+| flat / 250mb | `updateDeleteMs` | Within noise or faster on JSON/Binary (`TASK-114` defers buffered `Delete` batches to `Flush()`, offset by in-memory `CacheSavepoint` per statement) |
+| flat / 250mb | `peakWorkingSetMB` | Possibly higher (`TASK-114` buffers full pages until `Flush()`; `TASK-105`/`TASK-109` removed `PageBufferPool`) |
+| relational / 10k, 40k | `productInsertMs`, `graphInsertMs`, `updateStatus200Ms`, `cascadeDelete100Ms` | Within noise (section 4; `cascadeDelete100Ms` may improve on JSON/Binary because buffered `Delete` waits for `Flush()`) |
+| relational / 10k, 40k | `closeMs`, `sizeMB`, `coldOpenLoadGraphMs`, `loadGraph200Ms`, `ordersByStatus10Ms`, `peakWorkingSetMB` | Within noise |
+| concurrency / 250mb | `r1_*`, `r4_*`, `r8_*`, `peakWorkingSetMB` | Within noise (`DurabilityMode.Immediate` uses direct mode, which already had `StatementSavepoint` in `v2.1.0`) |
+
+### Measured results
+
+Pending run.
