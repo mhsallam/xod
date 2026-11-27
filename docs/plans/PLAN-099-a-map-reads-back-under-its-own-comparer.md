@@ -1,8 +1,8 @@
 # PLAN-099: a map reads back under its own comparer
 
 - **Task ID**: `TASK-115`
-- **Status**: Proposed (2026-11-27)
-- **Issues**: `ISS-216` (the open part)
+- **Status**: Done (2026-11-27)
+- **Issues**: `ISS-216` resolved; `ISS-230` filed (found while writing SQL tests)
 - **Related**: `PLAN-092`, `PLAN-094` (`TASK-110`: string-keyed sorted maps made with the ordinal comparer)
 
 ## 1. The cause
@@ -39,21 +39,49 @@ attacks work.
 | A culture comparer (`StringComparer.Create(culture, options)`, `CurrentCulture`) | `comparer="culture"`, `culture="<name>"`, `options="<CompareOptions>"` |
 | Anything else (a class of the user's) | nothing; the read uses the default, as today |
 
-To be confirmed in the .NET documentation for the versions XOD targets (net8.0 and net9.0) before any code is
-written:
+Confirmed against the official .NET documentation for net8.0 and net9.0 (and verified on both runtimes):
 
-- `StringComparer.IsWellKnownOrdinalComparer(comparer, out bool ignoreCase)` and
-  `StringComparer.IsWellKnownCultureAwareComparer(comparer, out CompareInfo, out CompareOptions)`: whether they cover
-  both the `IEqualityComparer<string>` and the `IComparer<string>` forms, and what they say for the comparer
-  `Dictionary<string, V>.Comparer` returns when the map was made with none. In .NET a dictionary made with the default
-  string comparer can hand back an internal randomized one, so "the default one" has to be tested rather than assumed.
-- How each map type exposes its comparer: `Dictionary<K, V>.Comparer`, `SortedDictionary<K, V>.Comparer`,
-  `SortedList<K, V>.Comparer`, `ImmutableDictionary<K, V>.KeyComparer`, `ImmutableSortedDictionary<K, V>.KeyComparer`,
-  `FrozenDictionary<K, V>.Comparer`, `Hashtable` (no public comparer: recorded as nothing), `SortedList`
-  (non-generic, `IComparer`). The reader of the comparer is a table by type, in one place.
-- A culture name stored on one machine may be missing on another (invariant globalization mode). The read then fails
-  with a clear error that names the culture. It doesn't fall back to another comparer, because a fallback is the
-  same silent change this plan removes.
+- `StringComparer.IsWellKnownOrdinalComparer(IEqualityComparer<string?>?, out bool ignoreCase)` and
+  `StringComparer.IsWellKnownCultureAwareComparer(IEqualityComparer<string?>?, out CompareInfo?, out CompareOptions)`
+  (`https://learn.microsoft.com/en-us/dotnet/api/system.stringcomparer.iswellknownordinalcomparer?view=net-8.0` and
+  `?view=net-9.0`; `https://learn.microsoft.com/en-us/dotnet/api/system.stringcomparer.iswellknowncultureawarecomparer?view=net-8.0`
+  and `?view=net-9.0`): both take `IEqualityComparer<string?>?` only, not `IComparer<string>`. Because every
+  `StringComparer` implements both `IEqualityComparer<string>` and `IComparer<string>`, sorted-map comparers created
+  from `StringComparer` still match through `comparer is IEqualityComparer<string>`. `Comparer<string>.Default`
+  implements only `IComparer<string>` and is caught as the default. `IsWellKnownOrdinalComparer` also returns `true`
+  (`ignoreCase = false`) for `EqualityComparer<string>.Default`, so the default check (`Equals(comparer, EqualityComparer<string>.Default)`
+  and `Equals(comparer, Comparer<string>.Default)`) must run before `IsWellKnownOrdinalComparer`, keeping default maps
+  unattributed.
+- `Dictionary<TKey, TValue>.Comparer` (`https://learn.microsoft.com/en-us/dotnet/api/system.collections.generic.dictionary-2.comparer?view=net-8.0`
+  and `?view=net-9.0`): although `Dictionary<string, V>` internally uses a non-randomized string equality comparer (and
+  switches on collision threshold), its public `Comparer` property unwraps that internal comparer and returns
+  `EqualityComparer<string>.Default` when constructed with none, and `StringComparer.Ordinal` when explicitly passed
+  `StringComparer.Ordinal` (which is distinct from `EqualityComparer<string>.Default`).
+- Each map type's comparer property, in one table by open generic type (walked up the base chain so subclasses and
+  concrete `FrozenDictionary` implementations match):
+  - `Dictionary<K, V>.Comparer` (`system.collections.generic.dictionary-2.comparer?view=net-8.0`, `net-9.0`);
+  - `SortedDictionary<K, V>.Comparer` (`system.collections.generic.sorteddictionary-2.comparer?view=net-8.0`, `net-9.0`);
+  - `SortedList<K, V>.Comparer` (`system.collections.generic.sortedlist-2.comparer?view=net-8.0`, `net-9.0`);
+  - `ImmutableDictionary<K, V>.KeyComparer` (`system.collections.immutable.immutabledictionary-2.keycomparer?view=net-8.0`, `net-9.0`);
+  - `ImmutableSortedDictionary<K, V>.KeyComparer` (`system.collections.immutable.immutablesorteddictionary-2.keycomparer?view=net-8.0`, `net-9.0`);
+  - `FrozenDictionary<K, V>.Comparer` (`system.collections.frozen.frozendictionary-2.comparer?view=net-8.0`, `net-9.0`);
+  - `ConcurrentDictionary<K, V>.Comparer` (`system.collections.concurrent.concurrentdictionary-2.comparer?view=net-8.0`, `net-9.0`);
+  - `OrderedDictionary<K, V>.Comparer` on net9.0 (`system.collections.generic.ordereddictionary-2.comparer?view=net-9.0`).
+  - **Correction to original draft**: non-generic `System.Collections.SortedList` exposes **no** public comparer property
+    (`system.collections.sortedlist?view=net-8.0`, `net-9.0`: its `IComparer` is private), `Hashtable.EqualityComparer`
+    is `protected` (`system.collections.hashtable.equalitycomparer?view=net-8.0`, `net-9.0`), and
+    `ReadOnlyDictionary<K, V>.Dictionary` is `protected` (`system.collections.objectmodel.readonlydictionary-2?view=net-8.0`, `net-9.0`).
+    Writing those three therefore records no comparer; when a stored file does carry a comparer attribute, reading into
+    any of them still honours it (`new SortedList(IComparer)`, `new Hashtable(IEqualityComparer)`, and
+    `ReadOnlyDictionary` wrapping a `Dictionary<string, V>` built with the comparer).
+- Missing or unknown cultures: `CultureInfo.GetCultureInfo(string, bool predefinedOnly)`
+  (`https://learn.microsoft.com/en-us/dotnet/api/system.globalization.cultureinfo.getcultureinfo?view=net-8.0`, `net-9.0`)
+  with `predefinedOnly: true` ensures an unknown or unavailable culture (including a synthetic BCP-47 tag like `zz-ZZ`
+  or any non-invariant culture in globalization-invariant mode) throws `CultureNotFoundException` rather than silently
+  synthesizing a fallback culture. The read wraps that in `DatabaseFileException` naming the culture. Invalid
+  `CompareOptions` rejected by `StringComparer.Create(CultureInfo, CompareOptions)`
+  (`https://learn.microsoft.com/en-us/dotnet/api/system.stringcomparer.create?view=net-8.0`, `net-9.0`) likewise throw
+  `DatabaseFileException`.
 
 ## 3. The change
 
@@ -75,8 +103,11 @@ written:
 4. **An equality comparer where an ordering one is needed** (a case-insensitive `Dictionary` read into a property
    typed `SortedDictionary`) is turned into the matching ordering comparer: the `StringComparer` instances above are
    both. A comparer recorded for a key type it can't compare (not a string) is a database file error.
-5. **SQL** (`SqlType`, `XmlEngine.Sql`): passes the recorded comparer to `MakeMap` like the row reader does. The
-   `comparer`, `culture` and `options` attributes are not columns. The schema manifest is unchanged.
+5. **SQL** (`SqlType`, `XmlEngine.Sql`): `SqlMap` carries the `StoredComparer`, `SqlTypes.TryMap` passes it to `MakeMap`
+   like the row reader does, `FromClass` uses the constructed map's actual comparer when its type exposes one (falling
+   back to the stored attribute for types without a public comparer property), and `FromManifest` resolves the stored
+   comparer through `StoredComparer` directly when reading without a class. The `comparer`, `culture` and `options`
+   attributes are not columns. The schema manifest is unchanged.
 
 ## 4. Compatibility
 
@@ -116,3 +147,81 @@ the comparer table.
 
 - A custom comparer class: it can't be stored without loading a type by name, and that is ruled out (section 2).
 - Keys other than strings: their default comparer is the only one a type name doesn't require.
+- Map types that expose no public comparer property (`Hashtable`, non-generic `SortedList`, `ReadOnlyDictionary<K, V>`,
+  `System.Collections.Specialized` maps, and user composition wrappers not inheriting from a table type): writing them
+  records no attribute; reading a stored file that already carries one into them still honours it.
+- A user's own sorted map subclass constructed with `Comparer<string>.Default` (no explicit `StringComparer`): default
+  comparers write nothing, so the class keeps what its own parameterless constructor sets.
+
+## 8. As built (2026-11-27)
+
+- **Verdict**: **clean with named debt**. Removes the structural cause (comparer omitted on write, guessed on read) in
+  the one writer (`XmlEngine.Mutations.cs`), one comparer codec (`StoredComparer.cs`), one comparer table
+  (`ValueHelper.MapComparer`), and one map maker (`ValueHelper.MakeMap`), plus SQL (`XmlEngine.Sql.cs`, `SqlType.cs`),
+  with zero type-name deserialization and zero public API changes. Named limits below are documented honestly.
+- **Tests written first, seen red** (`tests/Xod.Tests/XodMapComparerTests.cs`): 26 of the initial 28 cases failed against
+  the unfixed code (`7c2ccd4`); the 2 passing cases were the regression guards for default comparers and custom comparer
+  classes writing no attribute. After fixing the review findings, the file holds 38 cases, all green on net8.0 and net9.0.
+- **Guards proven by breaking each (all caught, then restored)**:
+  1. Writer not calling `MapComparer(value).WriteTo(...)` (`XmlEngine.Mutations.cs`): 15 tests red.
+  2. Maker ignoring `StoredComparer` (`ValueHelper.BuildMapMaker`): 20 tests red.
+  3. `FrozenDictionary<,>` left out of `MapComparerTable` (`ValueHelper.cs`): 3 tests red (`All_built_in_map_types_preserve_OrdinalIgnoreCase` and both SQL cases).
+  4. Default check removed before `IsWellKnownOrdinalComparer` (`StoredComparer.From`): 2 tests red (default dictionaries leaked `comparer="Ordinal"`).
+  5. `predefinedOnly: false` instead of `true` (`StoredComparer.Resolve`): 2 tests red (`xx-not-a-culture` and `zz-ZZ` silently synthesized a fallback culture on Windows).
+  6. SQL `TryMap` ignoring `map.Comparer` (`SqlType.cs`): 2 tests red (`SqlSchemaSource.Classes` and `Recorded`).
+  7. Non-string key guard removed (`StoredComparer.Resolve`): 1 test red (`String_comparer_recorded_for_non_string_key_throws_DatabaseFileException`).
+- **Independent review** (fresh read-only agent briefed with the diff and ISS-216):
+  - *Fixed*:
+    - Synthetic/non-predefined cultures (e.g. `new CultureInfo("zz-ZZ")`) or alternate sorts (`de-DE_phoneb`) previously
+      wrote an attribute that `predefinedOnly: true` refused to read back on the same machine. `StoredComparer.From` now
+      checks `CanRecreateCultureComparer` (`predefinedOnly: true` + `CompareInfo.Name` match + `StringComparer.Create`),
+      recording nothing when a culture cannot be recreated cleanly.
+    - `XmlEngine.Sql` `FromClass` passed the XML attribute rather than the constructed map's comparer, disagreeing with
+      `db.Find` on pre-change rows of user subclasses with fixed comparers (`FixedCaseInsensitiveMap`, `Caseless`). Now
+      uses `ValueHelper.MapComparer(map)` when `HasPublicMapComparer(map.GetType())` is true and falls back to the stored
+      attribute only for types without a public comparer (`ReadOnlyDictionary`, `Hashtable`, non-generic `SortedList`,
+      wrappers).
+    - A user subclass with a case-insensitive parameterless constructor explicitly instantiated with
+      `EqualityComparer<string>.Default` wrote nothing and silently collapsed keys on read. `BuildMapComparerReader` now
+      inspects a subclass's parameterless default comparer once per type and records `Ordinal` when the subclass's default
+      is not `EqualityComparer<string>.Default`.
+    - `FromManifest` mapped `"enum"` keys to `typeof(object)`, producing `non-string keys (Object)` in the error; now
+      passes `(isStringKey, keyTypeName)` to `StoredComparer.Resolve` so it reports `enum`.
+    - Optional 2-arg constructor check switched from `IsOptional` to `HasDefaultValue` (avoids passing `Missing.Value`
+      for `[Optional]` without a default expression).
+    - Stray `culture` or `options` attributes without `comparer="culture"` are now rejected with `DatabaseFileException`.
+    - Added tests for all of the above plus empty `FrozenDictionary`/`ImmutableDictionary`/`ImmutableSortedDictionary`/`SortedDictionary`,
+      `OrderedDictionary<string, int>` defaults (net9.0), SQL unknown culture/non-string key/`XQ005` projection, and SQL
+      map parameters.
+  - *Noted / left out of scope*:
+    - `FillMap` keeps its existing last-wins behaviour if a hand-edited file or cross-ICU move introduces duplicate keys
+      under the resolved comparer.
+    - Query-by-example (`XmlEngine.Examples.cs` / `ElementMatch`) matches maps by their serialized XML ordinally, so a
+      default-comparer example matches a row with a `comparer` attribute while the reverse does not, and entry keys compare
+      ordinally.
+    - SQL `DISTINCT` / `GROUP BY` on MAP values (`SqlValues.ListKey`) keys by text form (entries), not comparer.
+    - `conformance/format/read.mjs` ignores extra attributes on `collType="dictionary"` and still passes all fixtures.
+    - Found while writing SQL parameter tests and filed separately: `ISS-230` (`SqlLexer.EndsOperand` omits
+      `TokenKind.Parameter`, so `?['key']` lexes `['key']` as a quoted alias while `(?)['key']` works).
+- **Doc citations**: recorded in section 2 (all official Microsoft Learn `net-8.0` and `net-9.0` pages).
+- **Departures from the original draft plan, and why**:
+  - Non-generic `System.Collections.SortedList` has no public comparer property in .NET 8/9 (private field only), and
+    `ReadOnlyDictionary<K, V>.Dictionary` is `protected`; neither is reflected privately, so both record nothing on write
+    while still honouring a stored comparer on read.
+  - Added `ConcurrentDictionary<K, V>.Comparer` (net8.0/net9.0) and `OrderedDictionary<K, V>.Comparer` (net9.0) to the
+    comparer table because both are standard .NET generic map types exposing public `Comparer` and a comparer constructor.
+  - Used `CultureInfo.GetCultureInfo(name, predefinedOnly: true)` rather than the 1-arg overload because the 1-arg
+    overload silently synthesizes fallback cultures for unknown BCP-47 tags such as `zz-ZZ` on Windows and ICU.
+  - `FromManifest` resolves the stored comparer directly via `StoredComparer` rather than calling `MakeMap`, because it
+    reads without a CLR class into `SqlMap`.
+  - Site collections page is not modified here; publishing docs waits for the release.
+- **Verification**:
+  - Full Windows gate (`node tools/gate.mjs`): passed (`tests net8.0` 1031/1031, `conformance net8.0` 24/24,
+    `tests net9.0` 1049/1049, `conformance net9.0` 24/24, format reader + fresh reader ok, `XodBench.Tests` 26/26,
+    no machine details).
+  - Linux container (`mcr.microsoft.com/dotnet/sdk:9.0` on a copy of the tree): full suite passed (1049/1049); invariant
+    globalization mode (`DOTNET_SYSTEM_GLOBALIZATION_INVARIANT=1`) confirmed `OrdinalIgnoreCase` and `InvariantCulture`
+    maps read with their comparers intact while a `tr-TR` map fails with `DatabaseFileException` naming `tr-TR`.
+  - Forward compatibility with `v2.1.0` (`24751e6`, built in a scratch worktree): read databases written by this change
+    holding `OrdinalIgnoreCase`, `InvariantCulture`, `culture="tr-TR"`, `Ordinal`, and default maps across XML, JSON,
+    and Binary; all 3 rows and every key read back with zero errors under `v2.1.0`'s default comparer.

@@ -250,59 +250,94 @@ namespace Xod.Helpers
         private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<Type, System.Runtime.CompilerServices.StrongBox<Type[]>> MapArgumentsByType = new();
 
         /// <summary>
-        /// The map a read of a property of <paramref name="type"/> gives back, holding <paramref name="entries"/>: the one
-        /// maker, for the row reader and for SQL putting a column into a class. Refused at registration where there is
-        /// none (<see cref="UnreadableCollection"/>).
+        /// The map a read of a property of <paramref name="type"/> gives back, holding <paramref name="entries"/> and
+        /// using <paramref name="comparer"/> when one was recorded (PLAN-099, ISS-216): the one maker, for the row
+        /// reader and for SQL putting a column into a class. Refused at registration where there is none
+        /// (<see cref="UnreadableCollection"/>).
         /// </summary>
-        internal static object MakeMap(Type type, IEnumerable<KeyValuePair<object, object>> entries) =>
-            (MapMakerOf(type) ?? throw new InvalidOperationException("XOD can't make a " + type.Name + "."))(entries);
+        internal static object MakeMap(Type type, IEnumerable<KeyValuePair<object, object>> entries, StoredComparer comparer = default, string contextName = null) =>
+            (MapMakerOf(type) ?? throw new InvalidOperationException("XOD can't make a " + type.Name + "."))(entries, comparer, contextName);
 
         /// <summary>
         /// How a map of <paramref name="type"/> is made, cached per type (weakly: a type of an assembly that unloads isn't
-        /// held); null where it can't be (ISS-213: these were refused, though a filled <c>Dictionary&lt;K, V&gt;</c> makes
-        /// them):
+        /// held); null where it can't be (ISS-213, ISS-216):
         /// <list type="number">
         /// <item>a <c>SortedDictionary&lt;string, V&gt;</c>, <c>SortedList&lt;string, V&gt;</c> or <c>SortedList</c>, by its
-        /// constructor taking a comparer, given the ordinal one (ISS-216);</item>
-        /// <item>the type itself, made empty and filled as an <c>IDictionary</c>;</item>
-        /// <item>a <c>Dictionary&lt;K, V&gt;</c> of its types, where the property can hold one (an interface);</item>
-        /// <item>from a filled <c>Dictionary&lt;K, V&gt;</c>, by the type's public constructor taking its entries: one
-        /// parameter of <c>Dictionary&lt;K, V&gt;</c>, <c>IDictionary&lt;K, V&gt;</c>, <c>IReadOnlyDictionary&lt;K, V&gt;</c>
-        /// or <c>IEnumerable&lt;KeyValuePair&lt;K, V&gt;&gt;</c> (<c>ReadOnlyDictionary&lt;K, V&gt;</c>). A parameter that only
-        /// accepts one (an <c>object</c>, an <c>IEnumerable</c>) takes something else;</item>
+        /// constructor taking a comparer: the recorded comparer when stored, otherwise the ordinal one (TASK-110);</item>
+        /// <item>the type itself, made empty and filled as an <c>IDictionary</c>, using its public comparer constructor
+        /// when a comparer was recorded and it has one;</item>
+        /// <item>a <c>Dictionary&lt;K, V&gt;</c> of its types, where the property can hold one (an interface), built with
+        /// the recorded comparer when stored;</item>
+        /// <item>from a filled <c>Dictionary&lt;K, V&gt;</c>, by the type's public constructor taking its entries (and
+        /// comparer when recorded and the type has that overload): <c>ReadOnlyDictionary&lt;K, V&gt;</c> or a user's
+        /// map class. A parameter that only accepts one (an <c>object</c>, an <c>IEnumerable</c>) takes something else;</item>
         /// <item>from a filled <c>Dictionary&lt;K, V&gt;</c>, by a factory: <c>ImmutableDictionary&lt;K, V&gt;</c> (also for
         /// <c>IImmutableDictionary&lt;K, V&gt;</c>), <c>ImmutableSortedDictionary&lt;K, V&gt;</c>,
-        /// <c>FrozenDictionary&lt;K, V&gt;</c>.</item>
+        /// <c>FrozenDictionary&lt;K, V&gt;</c>, passing the recorded comparer when stored.</item>
         /// </list>
         /// </summary>
-        private static Func<IEnumerable<KeyValuePair<object, object>>, object> MapMakerOf(Type type) =>
+        private static Func<IEnumerable<KeyValuePair<object, object>>, StoredComparer, string, object> MapMakerOf(Type type) =>
             MapMakersByType.GetValue(type, static t =>
-                new System.Runtime.CompilerServices.StrongBox<Func<IEnumerable<KeyValuePair<object, object>>, object>>(BuildMapMaker(t))).Value;
+                new System.Runtime.CompilerServices.StrongBox<Func<IEnumerable<KeyValuePair<object, object>>, StoredComparer, string, object>>(BuildMapMaker(t))).Value;
 
         private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<Type,
-            System.Runtime.CompilerServices.StrongBox<Func<IEnumerable<KeyValuePair<object, object>>, object>>> MapMakersByType = new();
+            System.Runtime.CompilerServices.StrongBox<Func<IEnumerable<KeyValuePair<object, object>>, StoredComparer, string, object>>> MapMakersByType = new();
 
-        private static Func<IEnumerable<KeyValuePair<object, object>>, object> BuildMapMaker(Type type)
+        private static readonly Type[] StringComparerParameterTypes =
+        {
+            typeof(IEqualityComparer<string>),
+            typeof(IComparer<string>),
+            typeof(StringComparer),
+            typeof(System.Collections.IEqualityComparer),
+            typeof(System.Collections.IComparer),
+        };
+
+        private static Func<IEnumerable<KeyValuePair<object, object>>, StoredComparer, string, object> BuildMapMaker(Type type)
         {
             Type[] named = MapArguments(type);
-            // .NET's sorted maps with string keys compare them ordinally: any keys distinct when the map was written,
-            // under whatever comparer, stay distinct (ISS-216: made with the default comparer, which follows the culture,
-            // two keys it finds equal, written under an ordinal comparer, were one key: a SortedDictionary or SortedList
-            // kept one, an ImmutableSortedDictionary threw at every read). These types alone: a class of the user's keeps
-            // the comparer its own constructor sets. A map's comparer isn't stored, so these read back in ordinal order.
+            Type[] args = named ?? new[] { typeof(string), typeof(string) };
+            Type keyType = args[0];
+
+            StringComparer Resolve(StoredComparer stored, string contextName) =>
+                stored.HasValue ? stored.Resolve(contextName ?? type.Name, keyType) : null;
+
+            Type dictionary = typeof(Dictionary<,>).MakeGenericType(args);
+            ConstructorInfo dictWithComparer = keyType == typeof(string)
+                ? dictionary.GetConstructor(new[] { typeof(IEqualityComparer<string>) })
+                : null;
+            System.Collections.IDictionary Filled(IEnumerable<KeyValuePair<object, object>> entries, StringComparer cmp)
+            {
+                var d = cmp != null && dictWithComparer != null
+                    ? (System.Collections.IDictionary)dictWithComparer.Invoke(new object[] { cmp })
+                    : (System.Collections.IDictionary)Activator.CreateInstance(dictionary);
+                return FillMap(d, entries);
+            }
+
+            // .NET's sorted maps with string keys use the recorded comparer when stored, otherwise the ordinal one
+            // (ISS-216, TASK-110: keys distinct under any comparer stay distinct on read).
             if (OrdinalSortedMapOf(type) is ConstructorInfo sorting)
-                return entries => FillMap((System.Collections.IDictionary)sorting.Invoke(new object[] { StringComparer.Ordinal }), entries);
+                return (entries, stored, contextName) =>
+                {
+                    StringComparer cmp = Resolve(stored, contextName) ?? StringComparer.Ordinal;
+                    return FillMap((System.Collections.IDictionary)sorting.Invoke(new object[] { cmp }), entries);
+                };
 
             if (!type.IsAbstract && !type.IsInterface && type.GetConstructor(Type.EmptyTypes) != null &&
                 typeof(System.Collections.IDictionary).IsAssignableFrom(type))
-                return entries => FillMap((System.Collections.IDictionary)CreateInstance(type), entries);
+            {
+                ConstructorInfo comparerCtor = keyType == typeof(string) ? ComparerConstructorOf(type) : null;
+                return (entries, stored, contextName) =>
+                {
+                    StringComparer cmp = Resolve(stored, contextName);
+                    var map = cmp != null && comparerCtor != null
+                        ? (System.Collections.IDictionary)comparerCtor.Invoke(new object[] { cmp })
+                        : (System.Collections.IDictionary)CreateInstance(type);
+                    return FillMap(map, entries);
+                };
+            }
 
-            Type[] args = named ?? new[] { typeof(string), typeof(string) };
-            Type dictionary = typeof(Dictionary<,>).MakeGenericType(args);
-            System.Collections.IDictionary Filled(IEnumerable<KeyValuePair<object, object>> entries) =>
-                FillMap((System.Collections.IDictionary)Activator.CreateInstance(dictionary), entries);
             if (type.IsAssignableFrom(dictionary))
-                return Filled;
+                return (entries, stored, contextName) => Filled(entries, Resolve(stored, contextName));
             if (named == null)
                 return null;
 
@@ -315,13 +350,33 @@ namespace Xod.Helpers
                     typeof(IReadOnlyDictionary<,>).MakeGenericType(args),
                     typeof(IEnumerable<>).MakeGenericType(typeof(KeyValuePair<,>).MakeGenericType(args)),
                 };
-                var constructor = type.GetConstructors().FirstOrDefault(c =>
+                var oneArg = type.GetConstructors().FirstOrDefault(c =>
                 {
                     var parameters = c.GetParameters();
                     return parameters.Length == 1 && entriesTypes.Contains(parameters[0].ParameterType);
                 });
-                if (constructor != null)
-                    return entries => constructor.Invoke(new object[] { Filled(entries) });
+                var twoArg = keyType == typeof(string) ? EntriesAndComparerConstructorOf(type, entriesTypes) : null;
+                if (oneArg != null)
+                {
+                    return (entries, stored, contextName) =>
+                    {
+                        StringComparer cmp = Resolve(stored, contextName);
+                        var source = Filled(entries, cmp);
+                        if (cmp != null && twoArg != null)
+                            return twoArg.Invoke(new object[] { source, cmp });
+                        return oneArg.Invoke(new object[] { source });
+                    };
+                }
+                if (twoArg != null && twoArg.GetParameters()[1].HasDefaultValue)
+                {
+                    object defaultComparerArg = twoArg.GetParameters()[1].DefaultValue;
+                    return (entries, stored, contextName) =>
+                    {
+                        StringComparer cmp = Resolve(stored, contextName);
+                        var source = Filled(entries, cmp);
+                        return twoArg.Invoke(new object[] { source, (object)cmp ?? defaultComparerArg });
+                    };
+                }
             }
 
             var factory = typeof(ValueHelper).GetMethod(nameof(MapByFactory), BindingFlags.NonPublic | BindingFlags.Static).MakeGenericMethod(args);
@@ -336,7 +391,37 @@ namespace Xod.Helpers
                 if (!type.IsAssignableFrom(made[kind]))
                     continue;
                 int chosen = kind;
-                return entries => factory.Invoke(null, new object[] { Filled(entries), chosen });
+                return (entries, stored, contextName) =>
+                {
+                    StringComparer cmp = Resolve(stored, contextName);
+                    return factory.Invoke(null, new object[] { Filled(entries, cmp), chosen, cmp });
+                };
+            }
+            return null;
+        }
+
+        private static ConstructorInfo ComparerConstructorOf(Type type)
+        {
+            foreach (Type comparerType in StringComparerParameterTypes)
+            {
+                var ctor = type.GetConstructor(new[] { comparerType });
+                if (ctor != null)
+                    return ctor;
+            }
+            return null;
+        }
+
+        private static ConstructorInfo EntriesAndComparerConstructorOf(Type type, Type[] entriesTypes)
+        {
+            foreach (Type comparerType in StringComparerParameterTypes)
+            {
+                var ctor = type.GetConstructors().FirstOrDefault(c =>
+                {
+                    var p = c.GetParameters();
+                    return p.Length == 2 && entriesTypes.Contains(p[0].ParameterType) && p[1].ParameterType == comparerType;
+                });
+                if (ctor != null)
+                    return ctor;
             }
             return null;
         }
@@ -353,17 +438,23 @@ namespace Xod.Helpers
             return comparer == null ? null : type.GetConstructor(new[] { comparer });
         }
 
-        private static object MapByFactory<TKey, TValue>(System.Collections.IDictionary filled, int kind)
+        private static object MapByFactory<TKey, TValue>(System.Collections.IDictionary filled, int kind, StringComparer comparer)
         {
             var source = (Dictionary<TKey, TValue>)filled;
             return kind switch
             {
-                0 => System.Collections.Immutable.ImmutableDictionary.CreateRange(source),
-                // String keys ordinally, as a sorted map made by its constructor takes them (ISS-216).
-                1 => typeof(TKey) == typeof(string)
-                    ? System.Collections.Immutable.ImmutableSortedDictionary.CreateRange((IComparer<TKey>)StringComparer.Ordinal, source)
-                    : System.Collections.Immutable.ImmutableSortedDictionary.CreateRange(source),
-                _ => System.Collections.Frozen.FrozenDictionary.ToFrozenDictionary(source),
+                0 => comparer != null
+                    ? System.Collections.Immutable.ImmutableDictionary.CreateRange((IEqualityComparer<TKey>)comparer, source)
+                    : System.Collections.Immutable.ImmutableDictionary.CreateRange(source),
+                // Recorded comparer when stored; otherwise string keys ordinally (ISS-216, TASK-110).
+                1 => comparer != null
+                    ? System.Collections.Immutable.ImmutableSortedDictionary.CreateRange((IComparer<TKey>)comparer, source)
+                    : typeof(TKey) == typeof(string)
+                        ? System.Collections.Immutable.ImmutableSortedDictionary.CreateRange((IComparer<TKey>)StringComparer.Ordinal, source)
+                        : System.Collections.Immutable.ImmutableSortedDictionary.CreateRange(source),
+                _ => comparer != null
+                    ? System.Collections.Frozen.FrozenDictionary.ToFrozenDictionary(source, (IEqualityComparer<TKey>)comparer)
+                    : System.Collections.Frozen.FrozenDictionary.ToFrozenDictionary(source),
             };
         }
 
@@ -372,6 +463,83 @@ namespace Xod.Helpers
             foreach (var entry in entries)
                 map[entry.Key] = entry.Value;
             return map;
+        }
+
+        // The one table of how .NET map types expose their comparer (PLAN-099 section 2). Walked up the base chain so
+        // subclasses and concrete FrozenDictionary implementations match. Hashtable, non-generic SortedList and
+        // ReadOnlyDictionary<K, V> expose no public comparer property and record none.
+        private static readonly (Type OpenGeneric, string PropertyName)[] MapComparerTable =
+        {
+            (typeof(Dictionary<,>), nameof(Dictionary<string, int>.Comparer)),
+            (typeof(SortedDictionary<,>), nameof(SortedDictionary<string, int>.Comparer)),
+            (typeof(SortedList<,>), nameof(SortedList<string, int>.Comparer)),
+            (typeof(System.Collections.Immutable.ImmutableDictionary<,>), nameof(System.Collections.Immutable.ImmutableDictionary<string, int>.KeyComparer)),
+            (typeof(System.Collections.Immutable.ImmutableSortedDictionary<,>), nameof(System.Collections.Immutable.ImmutableSortedDictionary<string, int>.KeyComparer)),
+            (typeof(System.Collections.Frozen.FrozenDictionary<,>), nameof(System.Collections.Frozen.FrozenDictionary<string, int>.Comparer)),
+            (typeof(ConcurrentDictionary<,>), nameof(ConcurrentDictionary<string, int>.Comparer)),
+#if NET9_0_OR_GREATER
+            (typeof(OrderedDictionary<,>), nameof(OrderedDictionary<string, int>.Comparer)),
+#endif
+        };
+
+        private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<Type,
+            System.Runtime.CompilerServices.StrongBox<Func<object, StoredComparer>>> MapComparerReadersByType = new();
+
+        /// <summary>True when <paramref name="type"/> exposes a public string comparer in <see cref="MapComparerTable"/>.</summary>
+        internal static bool HasPublicMapComparer(Type type) =>
+            type != null && MapComparerReaderOf(type) != null;
+
+        /// <summary>
+        /// The one reader of a map's recorded string comparer (PLAN-099, ISS-216): returns a <see cref="StoredComparer"/>
+        /// for well-known string comparers, or <see cref="StoredComparerKind.None"/> for default comparers, non-string
+        /// keys, user-defined comparer classes, or map types with no public comparer property.
+        /// </summary>
+        internal static StoredComparer MapComparer(object map)
+        {
+            if (map == null)
+                return default;
+            var reader = MapComparerReaderOf(map.GetType());
+            return reader == null ? default : reader(map);
+        }
+
+        private static Func<object, StoredComparer> MapComparerReaderOf(Type type) =>
+            MapComparerReadersByType.GetValue(type, static t =>
+                new System.Runtime.CompilerServices.StrongBox<Func<object, StoredComparer>>(BuildMapComparerReader(t))).Value;
+
+        private static Func<object, StoredComparer> BuildMapComparerReader(Type type)
+        {
+            for (Type cur = type; cur != null && cur != typeof(object); cur = cur.BaseType)
+            {
+                if (!cur.IsGenericType)
+                    continue;
+                Type def = cur.GetGenericTypeDefinition();
+                foreach (var (openGeneric, propName) in MapComparerTable)
+                {
+                    if (def != openGeneric)
+                        continue;
+                    if (cur.GetGenericArguments()[0] != typeof(string))
+                        return null;
+                    PropertyInfo prop = cur.GetProperty(propName, BindingFlags.Public | BindingFlags.Instance | BindingFlags.DeclaredOnly);
+                    if (prop == null)
+                        return null;
+
+                    // Built-in types (and FrozenDictionary concrete subclasses) default to EqualityComparer<string>.Default
+                    // or Comparer<string>.Default. For a user subclass whose parameterless constructor sets a different
+                    // comparer (e.g. OrdinalIgnoreCase), an instance explicitly constructed with EqualityComparer<string>.Default
+                    // must record Ordinal so reading back does not collapse keys under the subclass's default constructor.
+                    bool defaultIsEqualityDefault = true;
+                    if (cur != type && def != typeof(System.Collections.Frozen.FrozenDictionary<,>) &&
+                        !type.IsAbstract && type.GetConstructor(Type.EmptyTypes) != null)
+                    {
+                        object sampleComparer = prop.GetValue(CreateInstance(type));
+                        defaultIsEqualityDefault = Equals(sampleComparer, EqualityComparer<string>.Default);
+                    }
+
+                    bool treatEqDefaultAsNone = defaultIsEqualityDefault;
+                    return m => StoredComparer.From(prop.GetValue(m), treatEqDefaultAsNone);
+                }
+            }
+            return null;
         }
 
         /// <summary>

@@ -199,17 +199,22 @@ namespace Xod.Sql
                 case TimeSpan ts: return ts;
                 case Enum e: return e.ToString();
                 case System.Collections.IEnumerable map when Helpers.ValueHelper.IsMapType(map.GetType()):
-                {
-                    var result = new Dictionary<string, object>(StringComparer.Ordinal);
-                    foreach (var kv in Helpers.ValueHelper.MapEntries(map))
-                        result[Helpers.ValueHelper.FormatScalar(kv.Key) ?? ""] = FromClr(kv.Value);
-                    return new SqlMap(result);
-                }
+                    return FromMap(map, Helpers.ValueHelper.MapComparer(map));
                 case System.Collections.IEnumerable items:
                     return items.Cast<object>().Select(FromClr).ToList().AsReadOnly();
                 default:
                     return Convert.ToString(v, CultureInfo.InvariantCulture);
             }
+        }
+
+        /// <summary>Converts a CLR map into a <see cref="SqlMap"/>, preserving its recorded string comparer.</summary>
+        public static SqlMap FromMap(object map, Helpers.StoredComparer comparer)
+        {
+            StringComparer resolved = comparer.Resolve("MAP", typeof(string));
+            var result = new Dictionary<string, object>(resolved ?? StringComparer.Ordinal);
+            foreach (var kv in Helpers.ValueHelper.MapEntries(map))
+                result[Helpers.ValueHelper.FormatScalar(kv.Key) ?? ""] = FromClr(kv.Value);
+            return new SqlMap(result, comparer);
         }
 
         /// <summary>The SQL type of a parameter's .NET value.</summary>
@@ -333,6 +338,7 @@ namespace Xod.Sql
             Type[] types = Helpers.ValueHelper.MapArguments(u);
             if (types == null) return false;
             Type keyType = types[0], valueType = types[1];
+            if (map.Comparer.HasValue && keyType != typeof(string)) return false;
             // The map a read of the row makes too (ValueHelper.MakeMap); none where it can't be made (XQ005).
             if (Helpers.ValueHelper.UnreadableCollection(u) != null) return false;
             var entries = new List<KeyValuePair<object, object>>();
@@ -342,7 +348,7 @@ namespace Xod.Sql
                 if (key == null || !TryToClr(kv.Value, valueType, out object value)) return false;
                 entries.Add(new KeyValuePair<object, object>(key, value));
             }
-            result = Helpers.ValueHelper.MakeMap(u, entries);
+            result = Helpers.ValueHelper.MakeMap(u, entries, map.Comparer);
             return true;
         }
 
@@ -371,9 +377,14 @@ namespace Xod.Sql
         }
     }
 
-    /// <summary>A MAP value: text keys in the order the row stores them.</summary>
+    /// <summary>A MAP value: text keys in the order the row stores them, with any recorded string comparer.</summary>
     internal sealed class SqlMap : System.Collections.ObjectModel.ReadOnlyDictionary<string, object>
     {
-        public SqlMap(IDictionary<string, object> entries) : base(entries) { }
+        public SqlMap(IDictionary<string, object> entries, Helpers.StoredComparer comparer = default) : base(entries)
+        {
+            Comparer = comparer;
+        }
+
+        public Helpers.StoredComparer Comparer { get; }
     }
 }

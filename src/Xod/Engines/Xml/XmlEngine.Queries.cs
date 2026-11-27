@@ -701,12 +701,16 @@ namespace Xod.Engines.Xml
             return ReadStoredMap(prop, e);
         }
 
-        private static object ReadStoredMap(PropertyInfoItem prop, XElement e)
+        private static object ReadStoredMap(PropertyInfoItem prop, XElement e) =>
+            ReadStoredMap(prop, e, out _);
+
+        private static object ReadStoredMap(PropertyInfoItem prop, XElement e, out StoredComparer comparer)
         {
             // The key and value types its IDictionary<K, V> or IReadOnlyDictionary<K, V> names (strings for a
             // Hashtable); the map the property's type makes (ValueHelper.MakeMap).
             // A Dictionary<,> was set on every map property, which a SortedDictionary or a Hashtable can't hold: once an
             // empty map was stored, reading one threw (review of TASK-071; a map with entries always did).
+            comparer = StoredComparer.Read(e, prop.PropertyName);
             Type[] types = ValueHelper.MapArguments(prop.PropertyType);
             Type keyType = types?[0] ?? typeof(string);
             Type valType = types?[1] ?? typeof(string);
@@ -722,7 +726,7 @@ namespace Xod.Engines.Xml
                     value ?? (valType.IsValueType ? ValueHelper.DefaultOf(valType) : null)));
             }
             // The one maker (ValueHelper.MakeMap): the property's type, a Dictionary<K, V>, or one made from it.
-            return ValueHelper.MakeMap(prop.PropertyType, entries);
+            return ValueHelper.MakeMap(prop.PropertyType, entries, comparer, prop.PropertyName);
         }
 
         private static object ReadStoredScalarItems(PropertyInfoItem prop, Type itemType, XElement e)

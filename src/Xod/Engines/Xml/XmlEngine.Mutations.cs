@@ -370,6 +370,7 @@ namespace Xod.Engines.Xml
                 {
                     propertyElement = new XElement(prop.PropertyName,
                         new XAttribute("collType", "dictionary"));
+                    ValueHelper.MapComparer(value).WriteTo(propertyElement);
 
                     foreach (var entry in ValueHelper.MapEntries(value))
                     {

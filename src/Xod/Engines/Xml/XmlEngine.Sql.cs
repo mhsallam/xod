@@ -279,8 +279,15 @@ namespace Xod.Engines.Xml
                             var e = entity.Element(prop.PropertyName);
                             if (e != null && !StoredValue.IsNil(e) && !StoredValue.IsStoredMap(e))
                                 return Unparsed(table, c); // a map stored as a list (ISS-214)
-                            object map = e == null ? StoredValue.ReadBackOfMissing(prop) : StoredValue.IsNil(e) ? null : ReadStoredMap(prop, e);
-                            return SqlTypes.FromClr(map);
+                            if (e == null)
+                                return SqlTypes.FromClr(StoredValue.ReadBackOfMissing(prop));
+                            if (StoredValue.IsNil(e))
+                                return null;
+                            object map = ReadStoredMap(prop, e, out StoredComparer stored);
+                            StoredComparer effective = map != null && ValueHelper.HasPublicMapComparer(map.GetType())
+                                ? ValueHelper.MapComparer(map)
+                                : stored;
+                            return SqlTypes.FromMap(map, effective);
                         }
                         case "list":
                         {
@@ -314,10 +321,13 @@ namespace Xod.Engines.Xml
                     case "map":
                     {
                         var e = entity.Element(c.Name);
-                        if (e == null) return c.Default == "" ? new SqlMap(new Dictionary<string, object>()) : null;
+                        if (e == null) return c.Default == "" ? new SqlMap(new Dictionary<string, object>(StringComparer.Ordinal)) : null;
                         if (StoredValue.IsNil(e)) return null;
                         if (!StoredValue.IsStoredMap(e)) return Unparsed(table, c); // a map stored as a list (ISS-214)
-                        var entries = new Dictionary<string, object>(StringComparer.Ordinal);
+                        StoredComparer comparer = StoredComparer.Read(e, c.Name);
+                        bool isStringKey = c.KeyType == null || c.KeyType == "text";
+                        StringComparer resolved = comparer.Resolve(c.Name, isStringKey, c.KeyType ?? "text");
+                        var entries = new Dictionary<string, object>(resolved ?? StringComparer.Ordinal);
                         foreach (var entry in e.Elements("Entry"))
                         {
                             string key = entry.Attribute("key")?.Value;
@@ -328,7 +338,7 @@ namespace Xod.Engines.Xml
                                 ? (c.ValueNullable ? null : TypeDefault(c.ValueType, c.Members))
                                 : Parse(table, c, c.ValueType, text);
                         }
-                        return new SqlMap(entries);
+                        return new SqlMap(entries, comparer);
                     }
                     case "list":
                     {
