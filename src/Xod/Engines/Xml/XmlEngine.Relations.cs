@@ -36,10 +36,15 @@ namespace Xod.Engines.Xml
             return false;
         }
 
-        /// <summary>The row an item code (<c>page.row</c>) names, or null when there is none: a relation's stored code
-        /// may name a row that is gone (a table dropped, a referenced row deleted), and its callers then find the row by
-        /// its keys or take it as gone (ISS-210).</summary>
-        private XRow RowByItemCode(Type type, string itemCode)
+        /// <summary>
+        /// Opens the row an item code (<c>page.row</c>) names so the caller can change it and save its page, or returns
+        /// null when there is none: a relation's stored code may name a row that is gone (a table dropped, a referenced
+        /// row deleted), and its callers then find the row by its keys or take it as gone (ISS-210). On an unencrypted
+        /// XML database this converts a raw page into a document in <c>cachedFiles</c>; callers that only read a row or
+        /// check its existence must use <see cref="GetRawData"/>, <see cref="RowExists"/>, or
+        /// <see cref="ItemCodeByKeys"/> instead (PLAN-102).
+        /// </summary>
+        private XRow RowToChange(string itemCode)
         {
             int dot = itemCode?.IndexOf('.') ?? -1;
             if (dot <= 0 || dot >= itemCode.Length - 1)
@@ -431,7 +436,7 @@ namespace Xod.Engines.Xml
                                 // entry of its own: whether its key is taken is the key check's to decide, after the
                                 // write (its undo takes the entry out), not the entry's, whose key attributes an update
                                 // of the child alone doesn't write.
-                                if (byKey != null && RowByItemCode(type, byKey.Value)?.Row == null)
+                                if (byKey != null && !RowExists(byKey.Value))
                                 {
                                     byKey.Value = writeTrack.Code;
                                     parentChanged = true;

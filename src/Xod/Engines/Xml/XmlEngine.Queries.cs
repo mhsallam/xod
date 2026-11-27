@@ -1161,6 +1161,69 @@ namespace Xod.Engines.Xml
             return ioService.ReadRowColdOrCached(pageFileName, rowCode);
         }
 
+        /// <summary>
+        /// Whether the row an item code (<c>page.row</c>) names exists, read from the cache as it stands without
+        /// turning a raw XML page into a document (PLAN-102).
+        /// </summary>
+        private bool RowExists(string code)
+        {
+            if (string.IsNullOrEmpty(code)) return false;
+            int dot = code.IndexOf('.');
+            if (dot <= 0 || dot >= code.Length - 1) return false;
+
+            string pageFileName = string.Concat(code.AsSpan(0, dot), ".xpag");
+            string rowCode = code.Substring(dot + 1);
+            return ioService.PageHoldsRow(pageFileName, rowCode);
+        }
+
+        /// <summary>
+        /// The item code (<c>page.row</c>) of the first stored row matching the values set on <paramref name="example"/>
+        /// (PLAN-102). Uses the index when it covers the keys (verified through <see cref="RowExists"/> or
+        /// <see cref="IndexedRawRow"/>, leaving raw XML pages raw). When unindexed, scans through
+        /// <see cref="StoredRows"/> so pages are cached once and reused across repeated lookups rather than
+        /// re-deserialized on every call. Sees writes made earlier in the same statement, buffer or transaction.
+        /// </summary>
+        private string ItemCodeByKeys(Type type, object example)
+        {
+            if (type == null || example == null)
+                return null;
+
+            propertyService.LoadType(type);
+            string docFileName = $"{type.FullName}.xtab";
+            XFile tableFile = ioService.OpenFileOrCreate(docFileName, type, openOnly: true);
+            if (tableFile == null)
+                return null;
+
+            var test = ExampleTestFor(type, example);
+            if (test.Set.Count == 0)
+                return null;
+
+            if (TryLookupCodesByProperties(type, example, test.Set, out var candidateCodes, out bool isFullyCovered))
+            {
+                foreach (var code in candidateCodes)
+                {
+                    if (isFullyCovered)
+                        return RowExists(code) ? code : throw StaleIndex(type, code);
+
+                    XElement rawRow = IndexedRawRow(type, code);
+                    if (Matches(test, rawRow.Elements().FirstOrDefault()))
+                        return code;
+                }
+                return null;
+            }
+
+            foreach (var (pageCode, row) in StoredRows(tableFile))
+            {
+                if (Matches(test, row.Elements().FirstOrDefault()))
+                {
+                    string rowCode = row.Attribute("code")?.Value;
+                    if (rowCode != null)
+                        return $"{pageCode}.{rowCode}";
+                }
+            }
+            return null;
+        }
+
         private object FilterItemProperties(Type type, object item, IEnumerable<string> filter)
         {
             object filterItem = ValueHelper.CreateInstance(type);

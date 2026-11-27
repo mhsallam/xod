@@ -232,30 +232,52 @@ namespace Xod.Services
             return rawPage;
         }
 
+        private enum PageLookupKind { Document, Raw, Cold }
+
+        // Resolves how this context holds a page without turning a raw XML page into a document:
+        // Document (cachedFiles), Raw (cachedRawPages, loaded from disk on unencrypted XML), or Cold
+        // (password, non-XML format, or missing file; caller falls back to OpenFileOrCreate). Under syncLock.
+        private PageLookupKind LocatePageUnlocked(string pageFileName, out string normalizedName, out XFile file, out RawPageBuffer rawPage)
+        {
+            normalizedName = Path.GetFileName(pageFileName);
+            file = null;
+            rawPage = null;
+
+            if (cachedFiles.TryGetValue(normalizedName, out var cached))
+            {
+                cached.LastCheckout = DateTime.UtcNow;
+                file = cached.File;
+                return PageLookupKind.Document;
+            }
+
+            if (string.IsNullOrEmpty(Password) && storageSerializer.Format == StorageFormat.Xml)
+            {
+                long tLoad = WriteDiagnostics.Begin();
+                rawPage = GetOrLoadRawPageUnlocked(pageFileName, out _);
+                WriteDiagnostics.End(ref WriteDiagnostics.PageLoadTicks, tLoad);
+                if (rawPage != null)
+                    return PageLookupKind.Raw;
+            }
+
+            return PageLookupKind.Cold;
+        }
+
         internal XElement ReadRowColdOrCached(string pageFileName, string rowCode)
         {
             if (string.IsNullOrEmpty(pageFileName) || string.IsNullOrEmpty(rowCode))
                 return null;
 
-            string normalizedName = Path.GetFileName(pageFileName);
-            RawPageBuffer rawPage = null;
+            PageLookupKind kind;
+            string normalizedName;
+            RawPageBuffer rawPage;
             lock (syncLock)
             {
-                if (cachedFiles.TryGetValue(normalizedName, out var cached))
-                {
-                    cached.LastCheckout = DateTime.UtcNow;
-                    return cached.File.GetRowByCode(rowCode);
-                }
-
-                if (string.IsNullOrEmpty(Password) && storageSerializer.Format == StorageFormat.Xml)
-                {
-                    long tLoad = WriteDiagnostics.Begin();
-                    rawPage = GetOrLoadRawPageUnlocked(pageFileName, out _);
-                    WriteDiagnostics.End(ref WriteDiagnostics.PageLoadTicks, tLoad);
-                }
+                kind = LocatePageUnlocked(pageFileName, out normalizedName, out XFile file, out rawPage);
+                if (kind == PageLookupKind.Document)
+                    return file.GetRowByCode(rowCode);
             }
 
-            if (rawPage != null)
+            if (kind == PageLookupKind.Raw)
             {
                 // A row the map doesn't hold isn't on the page (the map is the page's whole list of rows). A row found
                 // that doesn't parse used to read as absent (ISS-144). A miss fell through to the document read, which
@@ -423,31 +445,43 @@ namespace Xod.Services
             if (string.IsNullOrEmpty(pageFileName) || string.IsNullOrEmpty(rowCode))
                 return false;
 
-            string normalizedName = Path.GetFileName(pageFileName);
+            PageLookupKind kind;
+            string normalizedName;
             XFile cachedXFile = null;
+            RawPageBuffer rawPage;
             lock (syncLock)
             {
-                if (cachedFiles.TryGetValue(normalizedName, out var cached))
+                kind = LocatePageUnlocked(pageFileName, out normalizedName, out XFile file, out rawPage);
+                if (kind == PageLookupKind.Document)
                 {
-                    cached.LastCheckout = DateTime.UtcNow;
-                    deletedRow = cached.File.GetRowByCode(rowCode);
+                    deletedRow = file.GetRowByCode(rowCode);
                     if (deletedRow != null)
                     {
-                        cached.File.RemoveRow(deletedRow);
-                        pageEmpty = !cached.File.Rows().Any();
-                        cachedXFile = cached.File;
+                        file.RemoveRow(deletedRow);
+                        pageEmpty = !file.Rows().Any();
+                        cachedXFile = file;
                     }
                 }
             }
 
-            if (cachedXFile != null)
+            if (kind == PageLookupKind.Document)
             {
-                Save(cachedXFile);
-                return true;
+                if (cachedXFile != null)
+                {
+                    Save(cachedXFile);
+                    return true;
+                }
+                return false;
             }
 
-            if (TryGetRowFromRawPage(pageFileName, rowCode, out deletedRow, out int startOffset, out int byteLen))
+            if (kind == PageLookupKind.Raw)
             {
+                // A row the map doesn't hold isn't on the page (same rule as ReadRowColdOrCached, ISS-113 / PLAN-102):
+                // falling through to OpenFileOrCreate on a miss converted the raw page into a document just to return false.
+                if (!rawPage.TryFindRow(rowCode, out int startOffset, out int byteLen))
+                    return false;
+
+                deletedRow = ParseRow(rawPage, startOffset, byteLen, rowCode);
                 SpliceRowInRawPage(pageFileName, startOffset, byteLen, null, rowCode, out bool hasRemainingRows);
                 pageEmpty = !hasRemainingRows;
                 return true;
@@ -457,7 +491,7 @@ namespace Xod.Services
             // the normal file path and delete there. Without this, deleting by item code says "not
             // found" for a page that simply is not warm, and the caller cannot tell that apart from a
             // real miss -- which is how a cascade delete on JSON/Binary left orphan children (ISS-037).
-            XFile coldPage = OpenFileOrCreate(pageFileName, type: null, openOnly: true);
+            XFile coldPage = OpenFileOrCreate(normalizedName, typeof(TablePage), openOnly: true);
             if (coldPage != null)
             {
                 deletedRow = coldPage.GetRowByCode(rowCode);

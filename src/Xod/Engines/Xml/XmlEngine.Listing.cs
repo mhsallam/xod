@@ -137,8 +137,7 @@ namespace Xod.Engines.Xml
             XElement named = NamedParentElement(childType, row, relation);
             if (named != null)
                 return named.Value;
-            XRow byKeys = ParentRowByStoredKeys(childType, row, relation);
-            return byKeys?.Row == null ? null : $"{byKeys.Page.GetFileCode()}.{byKeys.Row.Attribute("code").Value}";
+            return ParentCodeByStoredKeys(childType, row, relation);
         }
 
         // The child row's refType="parent" element for the relation, when it has one naming a row.
@@ -158,8 +157,8 @@ namespace Xod.Engines.Xml
             ?? row?.Element(type.Name)?.Attribute(property)?.Value
             ?? row?.Attribute(property)?.Value;
 
-        // The parent a stored row's parent key values find, or null.
-        private XRow ParentRowByStoredKeys(Type childType, XElement row, ListingRelation relation)
+        // The item code of the parent a stored row's parent key values find, or null, without turning raw pages into documents.
+        private string ParentCodeByStoredKeys(Type childType, XElement row, ListingRelation relation)
         {
             if (row == null || relation.Keys.Count == 0)
                 return null;
@@ -173,8 +172,7 @@ namespace Xod.Engines.Xml
             }
             if (parentKeyValues.Count == 0)
                 return null;
-            object parent = SelectItemsByExample(relation.ParentType, PopulateItemProperties(relation.ParentType, parentKeyValues), "*").FirstOrDefault();
-            return parent == null ? null : GetRow(relation.ParentType, parent);
+            return ItemCodeByKeys(relation.ParentType, PopulateItemProperties(relation.ParentType, parentKeyValues));
         }
 
         /// <summary>
@@ -198,7 +196,7 @@ namespace Xod.Engines.Xml
 
                 string oldParentCode = StoredParentCode(type, xOldRow, relation);
                 if (oldParentCode != null && oldParentCode != StoredParentCode(type, xNewRow, relation))
-                    RemoveChildEntry(RowByItemCode(relation.ParentType, oldParentCode), relation.ParentType, type, itemCode);
+                    RemoveChildEntry(RowToChange(oldParentCode), relation.ParentType, type, itemCode);
             }
         }
 
@@ -215,7 +213,7 @@ namespace Xod.Engines.Xml
         {
             var (parentProp, keys) = ListRelation(list, parentType, childType);
             var relation = new ListingRelation(parentType, list, parentProp, keys);
-            XElement childRow = RowByItemCode(childType, childCode)?.Row;
+            XElement childRow = GetRawData(childCode);
             if (childRow == null)
                 return false;
 
@@ -224,7 +222,7 @@ namespace Xod.Engines.Xml
                               text == StoredText(parentType, parentEntity, k.RemoteProperty)))
                 return false;
             string named = StoredParentCode(childType, childRow, relation);
-            return named != null && named != parentCode && RowByItemCode(parentType, named) != null;
+            return named != null && named != parentCode && RowExists(named);
         }
     }
 }

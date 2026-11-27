@@ -1397,9 +1397,7 @@ namespace Xod.Engines.Xml
                 pkProp.SetValue(shell, ValueHelper.ParseScalar(pkProp.PropertyType, attrVal));
             }
 
-            XRow row = GetRow(childType, shell);
-            string rowCode = row?.Row?.Attribute("code")?.Value;
-            return rowCode == null ? null : $"{row.Page.GetFileCode()}.{rowCode}";
+            return ItemCodeByKeys(childType, shell);
         }
 
         // A parent lists a child by its item code, "page.row" (XmlEngine.Relations, ParseChildren); the bare row code
@@ -1416,11 +1414,11 @@ namespace Xod.Engines.Xml
             foreach (var relation in ListingRelations(type))
             {
                 string parentCode = StoredParentCode(type, rawRow, relation);
-                if (parentCode != null && RemoveChildEntry(RowByItemCode(relation.ParentType, parentCode), relation.ParentType, type, itemCode))
+                if (parentCode != null && RemoveChildEntry(RowToChange(parentCode), relation.ParentType, type, itemCode))
                     continue;
-                XRow byKeys = ParentRowByStoredKeys(type, rawRow, relation);
-                if (byKeys != null)
-                    RemoveChildEntry(byKeys, relation.ParentType, type, itemCode);
+                string byKeysCode = ParentCodeByStoredKeys(type, rawRow, relation);
+                if (byKeysCode != null && byKeysCode != parentCode)
+                    RemoveChildEntry(RowToChange(byKeysCode), relation.ParentType, type, itemCode);
             }
         }
     }

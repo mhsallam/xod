@@ -20,7 +20,7 @@ namespace Xod.Services
         /// A new row's code, drawn again while the page holds a row with it (ISS-211), so a lookup by code finds the one
         /// row: the document writer's, which knows its page before it draws.
         /// </summary>
-        internal string NewRowCode(string pageFileName) => NewRowCode(code => PageHoldsRow(pageFileName, code));
+        internal string NewRowCode(string pageFileName) => NewRowCode(code => PageHoldsRow(pageFileName, code, forNewCode: true));
 
         /// <summary>
         /// The rule for every new code: drawn again while <paramref name="taken"/> holds it. The raw writer draws once
@@ -37,19 +37,27 @@ namespace Xod.Services
         }
 
         /// <summary>
-        /// Whether the page, as this context holds it, has a row with the code: its cached document, its cached bytes'
-        /// row map (built once for a page read from disk, then kept by the appends) or the file. A page this process
-        /// made isn't asked (<see cref="RawPageBuffer.CodedHere"/>).
+        /// Whether the page, as this context holds it, has a row with the code: its cached document, its cached or
+        /// loaded raw bytes' row map (without parsing the row or turning the page into a document), or the file. When
+        /// <paramref name="forNewCode"/> is true (<see cref="NewRowCode(string)"/>), a raw page this process made isn't
+        /// asked (<see cref="RawPageBuffer.CodedHere"/>); for an existence check it is asked through its row map.
         /// </summary>
-        internal bool PageHoldsRow(string pageFileName, string rowCode)
+        internal bool PageHoldsRow(string pageFileName, string rowCode, bool forNewCode = false)
         {
+            PageLookupKind kind;
+            string normalizedName;
+            RawPageBuffer rawPage;
             lock (syncLock)
             {
-                string name = Path.GetFileName(pageFileName);
-                if (!cachedFiles.ContainsKey(name) && cachedRawPages.TryGetValue(name, out var rawPage) && rawPage?.Bytes != null)
-                    return rawPage.HoldsCode(rowCode);
+                kind = LocatePageUnlocked(pageFileName, out normalizedName, out XFile file, out rawPage);
+                if (kind == PageLookupKind.Document)
+                    return file.GetRowByCode(rowCode) != null;
             }
-            return ReadRowColdOrCached(pageFileName, rowCode) != null;
+
+            if (kind == PageLookupKind.Raw)
+                return forNewCode ? rawPage.HoldsCode(rowCode) : rawPage.TryFindRow(rowCode, out _, out _);
+
+            return OpenFileOrCreate(normalizedName, typeof(TablePage), openOnly: true)?.GetRowByCode(rowCode) != null;
         }
 
         /// <summary>
