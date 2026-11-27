@@ -1,0 +1,142 @@
+[
+  {
+    "Engine": "xod-xml",
+    "EngineLabel": "XOD\u002B\u002B (XML)",
+    "Suite": "relational",
+    "Scale": "40k",
+    "Iteration": 1,
+    "Metrics": {
+      "productInsertMs": 37.7374,
+      "graphInsertMs": 50974.6439,
+      "closeMs": 13.9097,
+      "sizeMB": 412.40107822418213,
+      "coldOpenLoadGraphMs": 221.5971,
+      "loadGraph200Ms": 3320.0732,
+      "ordersByStatus10Ms": 1222.9446,
+      "updateStatus200Ms": 4751.808,
+      "cascadeDelete100Ms": 1437.6316,
+      "peakWorkingSetMB": 2505.2421875
+    },
+    "Stamp": {
+      "Tool": "XodBench v2",
+      "LibraryVersion": "2.1.0",
+      "GitCommit": "24751e6",
+      "GitWorkingTree": "clean",
+      "DotnetRuntime": "9",
+      "CapturedAtUtc": "2026-11-27T08:45:05.5702759Z"
+    },
+    "Error": null
+  },
+  {
+    "Engine": "xod-json",
+    "EngineLabel": "XOD\u002B\u002B (JSON)",
+    "Suite": "relational",
+    "Scale": "40k",
+    "Iteration": 1,
+    "Metrics": {
+      "productInsertMs": 51.3324,
+      "graphInsertMs": 86556.3523,
+      "closeMs": 14.3317,
+      "sizeMB": 1773.415207862854,
+      "coldOpenLoadGraphMs": 1052.2339,
+      "loadGraph200Ms": 23438.9497,
+      "ordersByStatus10Ms": 358.8741,
+      "updateStatus200Ms": 9692.6462,
+      "cascadeDelete100Ms": 7572.8126,
+      "peakWorkingSetMB": 6335.9609375
+    },
+    "Stamp": {
+      "Tool": "XodBench v2",
+      "LibraryVersion": "2.1.0",
+      "GitCommit": "24751e6",
+      "GitWorkingTree": "clean",
+      "DotnetRuntime": "9",
+      "CapturedAtUtc": "2026-11-27T08:45:05.5702759Z"
+    },
+    "Error": null
+  },
+  {
+    "Engine": "xod-bin",
+    "EngineLabel": "XOD\u002B\u002B (Binary)",
+    "Suite": "relational",
+    "Scale": "40k",
+    "Iteration": 1,
+    "Metrics": {
+      "productInsertMs": 51.4525,
+      "graphInsertMs": 90761.6827,
+      "closeMs": 14.7659,
+      "sizeMB": 89.76888942718506,
+      "coldOpenLoadGraphMs": 642.7655,
+      "loadGraph200Ms": 23327.3491,
+      "ordersByStatus10Ms": 372.4328,
+      "updateStatus200Ms": 10729.7791,
+      "cascadeDelete100Ms": 7752.1641,
+      "peakWorkingSetMB": 2205.1640625
+    },
+    "Stamp": {
+      "Tool": "XodBench v2",
+      "LibraryVersion": "2.1.0",
+      "GitCommit": "24751e6",
+      "GitWorkingTree": "clean",
+      "DotnetRuntime": "9",
+      "CapturedAtUtc": "2026-11-27T08:45:05.5702759Z"
+    },
+    "Error": null
+  },
+  {
+    "Engine": "sqlite",
+    "EngineLabel": "SQLite 3 (WAL)",
+    "Suite": "relational",
+    "Scale": "40k",
+    "Iteration": 1,
+    "Metrics": {
+      "productInsertMs": 7.3755,
+      "graphInsertMs": 2045.6037,
+      "closeMs": 8.575,
+      "sizeMB": 43.578125,
+      "coldOpenLoadGraphMs": 2.482,
+      "loadGraph200Ms": 10.3821,
+      "ordersByStatus10Ms": 28.2028,
+      "updateStatus200Ms": 13.5925,
+      "cascadeDelete100Ms": 19.2967,
+      "peakWorkingSetMB": 192.1953125
+    },
+    "Stamp": {
+      "Tool": "XodBench v2",
+      "LibraryVersion": "2.1.0",
+      "GitCommit": "24751e6",
+      "GitWorkingTree": "clean",
+      "DotnetRuntime": "9",
+      "CapturedAtUtc": "2026-11-27T08:45:05.5702759Z"
+    },
+    "Error": null
+  },
+  {
+    "Engine": "litedb",
+    "EngineLabel": "LiteDB 5.0",
+    "Suite": "relational",
+    "Scale": "40k",
+    "Iteration": 1,
+    "Metrics": {
+      "productInsertMs": 58.0944,
+      "graphInsertMs": 9559.4456,
+      "closeMs": 13.0541,
+      "sizeMB": 228.6953125,
+      "coldOpenLoadGraphMs": 47.0464,
+      "loadGraph200Ms": 1386.4998,
+      "ordersByStatus10Ms": 833.7987,
+      "updateStatus200Ms": 75.145,
+      "cascadeDelete100Ms": 543.7855,
+      "peakWorkingSetMB": 454.9921875
+    },
+    "Stamp": {
+      "Tool": "XodBench v2",
+      "LibraryVersion": "2.1.0",
+      "GitCommit": "24751e6",
+      "GitWorkingTree": "clean",
+      "DotnetRuntime": "9",
+      "CapturedAtUtc": "2026-11-27T08:45:05.5702759Z"
+    },
+    "Error": null
+  }
+]
