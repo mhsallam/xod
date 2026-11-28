@@ -225,3 +225,13 @@ the comparer table.
   - Forward compatibility with `v2.1.0` (`24751e6`, built in a scratch worktree): read databases written by this change
     holding `OrdinalIgnoreCase`, `InvariantCulture`, `culture="tr-TR"`, `Ordinal`, and default maps across XML, JSON,
     and Binary; all 3 rows and every key read back with zero errors under `v2.1.0`'s default comparer.
+- **Follow-up (2026-11-28, `ISS-232`, `ISS-233`):**
+  - `ISS-232`: `StoredComparer.RemoveFrom` (one owner of `comparer`, `culture`, `options`) strips comparer attributes
+    from `PropertyTypeCategory.Dictionary` elements in `XmlEngine.Examples.ExampleTestFor`, so find-by-example queries
+    match rows with the same entries regardless of comparer (including pre-`TASK-115` rows), while entry text still
+    compares ordinally and `Update` (`ElementEquals`) still persists comparer-only changes. Five new test cases in
+    `XodMapComparerTests` (XML indexed/unindexed, JSON, Binary, empty maps, and built-in sorted/immutable/frozen maps)
+    were seen red first (`38 passed, 5 failed`) and all four guard breaks caught (skipping `RemoveFrom` and leaving each
+    of `comparer`, `culture`, `options` unstripped: each failed all 5 cases).
+  - `ISS-233`: `PLAN-046` section 7.2 updated to specify a map element's optional `comparer`, `culture`, and `options`
+    attributes, omission rules, reader validation rules, and 2.1.0 fallback behaviour.

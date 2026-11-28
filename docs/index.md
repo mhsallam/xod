@@ -27,7 +27,7 @@ The project's memory. `xod2` is the active rework of XOD; `xod` and `xod.core` a
 - [PLAN-089](plans/PLAN-089-page-bytes-stay-a-readers-and-a-read-digest-stays-a-digest.md) - a page's bytes stay a reader's; a 1.x digest read from a database said to hold them stays a digest (2026-11-20, done): ISS-105, ISS-171 resolved; ISS-212 filed
 - [PLAN-097](plans/PLAN-097-a-row-code-unique-in-its-page.md) - a row code unique in its page (2026-11-21, done): ISS-211, ISS-197 resolved; ISS-225 filed
 - [PLAN-098](plans/PLAN-098-a-statement-all-or-nothing-in-buffered-mode-and-a-transaction.md) - a statement all or nothing in buffered mode and in a transaction (2026-11-22, done): ISS-089, ISS-090, ISS-062, ISS-091 resolved; ISS-226 filed and resolved; ISS-227 filed
-- [PLAN-099](plans/PLAN-099-a-map-reads-back-under-its-own-comparer.md) - a map reads back under its own comparer (2026-11-27, done): ISS-216 resolved; ISS-230, ISS-232, ISS-233 filed
+- [PLAN-099](plans/PLAN-099-a-map-reads-back-under-its-own-comparer.md) - a map reads back under its own comparer (2026-11-27, done): ISS-216 resolved; ISS-232, ISS-233 resolved (2026-11-28); ISS-230 filed
 - [PLAN-100](plans/PLAN-100-benchmark-against-2.1.0.md) - the work since 2.1.0 measured against 2.1.0 (2026-11-27, done): 10 clean result files committed; ISS-231 filed
 - [`PLAN-102`](plans/PLAN-102-a-check-that-only-reads-a-row-reads-it-as-a-read-does.md) - a check that only reads a row reads it as a read does (2026-11-27, proposed): ISS-231
 - [PLAN-101](plans/PLAN-101-defaultvalue-is-not-read.md) - `[DefaultValue]` is not read, and its dead paths go (2026-11-27, done): ISS-118 resolved, not a feature

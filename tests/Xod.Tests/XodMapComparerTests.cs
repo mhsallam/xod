@@ -912,5 +912,95 @@ namespace Xod.Tests
                 Assert.Equal(99L, res.Rows[0][0]);
             }
         }
+
+        [Theory]
+        [InlineData(StorageFormat.Xml, ".xod", true)]
+        [InlineData(StorageFormat.Xml, ".xod", false)]
+        [InlineData(StorageFormat.Json, ".xodj", true)]
+        [InlineData(StorageFormat.Binary, ".xodb", true)]
+        public void Query_by_example_ignores_map_comparer_attributes(StorageFormat format, string ext, bool indexing)
+        {
+            string path = NewPath($"example-{format}-{indexing}", ext);
+            var opts = new DatabaseOptions { StorageFormat = format, EnableIndexing = indexing };
+            var trIgnoreCase = StringComparer.Create(CultureInfo.GetCultureInfo("tr-TR"), CompareOptions.IgnoreCase);
+            var enNone = StringComparer.Create(CultureInfo.GetCultureInfo("en-US"), CompareOptions.None);
+
+            using (var db = new XodContext(path, null, opts))
+            {
+                // Row 1: default comparer (no comparer attribute, as in pre-TASK-115 rows).
+                db.Insert(new DictRow { Map = new Dictionary<string, int> { ["alpha"] = 1 } });
+                // Row 2: OrdinalIgnoreCase stored comparer.
+                db.Insert(new DictRow { Map = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase) { ["beta"] = 2 } });
+                // Row 3: culture comparer (writes comparer="culture", culture="tr-TR", options="IgnoreCase").
+                db.Insert(new DictRow { Map = new Dictionary<string, int>(trIgnoreCase) { ["gamma"] = 3 } });
+                db.Flush();
+            }
+
+            using var db2 = new XodContext(path, null, opts);
+
+            // Example with OrdinalIgnoreCase, InvariantCulture, Ordinal, and culture comparer matches a row with no comparer attribute.
+            Assert.Equal(1, Assert.Single(db2.Query(new DictRow { Map = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase) { ["alpha"] = 1 } })).Id);
+            Assert.Equal(1, Assert.Single(db2.Query(new DictRow { Map = new Dictionary<string, int>(StringComparer.InvariantCulture) { ["alpha"] = 1 } })).Id);
+            Assert.Equal(1, Assert.Single(db2.Query(new DictRow { Map = new Dictionary<string, int>(StringComparer.Ordinal) { ["alpha"] = 1 } })).Id);
+            Assert.Equal(1, Assert.Single(db2.Query(new DictRow { Map = new Dictionary<string, int>(trIgnoreCase) { ["alpha"] = 1 } })).Id);
+
+            // Example with another comparer matches a row stored under OrdinalIgnoreCase or culture comparer.
+            Assert.Equal(2, Assert.Single(db2.Query(new DictRow { Map = new Dictionary<string, int>(StringComparer.InvariantCulture) { ["beta"] = 2 } })).Id);
+            Assert.Equal(2, Assert.Single(db2.Query(new DictRow { Map = new Dictionary<string, int>(enNone) { ["beta"] = 2 } })).Id);
+            Assert.Equal(3, Assert.Single(db2.Query(new DictRow { Map = new Dictionary<string, int>(enNone) { ["gamma"] = 3 } })).Id);
+            Assert.Equal(3, Assert.Single(db2.Query(new DictRow { Map = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase) { ["gamma"] = 3 } })).Id);
+
+            // Multi-example query goes through the same matcher.
+            var multi = db2.Query(new[]
+            {
+                new DictRow { Map = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase) { ["alpha"] = 1 } },
+                new DictRow { Map = new Dictionary<string, int>(enNone) { ["gamma"] = 3 } },
+            }).Select(r => r.Id).OrderBy(id => id).ToArray();
+            Assert.Equal(new[] { 1, 3 }, multi);
+
+            // Entries still compare ordinally; mismatched value or key case does not match.
+            Assert.Empty(db2.Query(new DictRow { Map = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase) { ["alpha"] = 99 } }));
+            Assert.Empty(db2.Query(new DictRow { Map = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase) { ["ALPHA"] = 1 } }));
+        }
+
+        [Fact]
+        public void Empty_and_built_in_maps_in_example_query_ignore_comparer()
+        {
+            string path = NewPath("example-empty-builtin");
+            var trIgnoreCase = StringComparer.Create(CultureInfo.GetCultureInfo("tr-TR"), CompareOptions.IgnoreCase);
+
+            using (var db = new XodContext(path))
+            {
+                db.Insert(new DictRow { Map = new Dictionary<string, int>() });
+                db.Insert(new DictRow { Map = new Dictionary<string, int> { ["x"] = 1 } });
+                db.Insert(new AllBuiltInRow
+                {
+                    Sorted = new SortedDictionary<string, int> { ["k"] = 1 },
+                    Immutable = ImmutableDictionary.CreateRange(new[] { KeyValuePair.Create("k", 2) }),
+                    Frozen = new[] { KeyValuePair.Create("k", 3) }.ToFrozenDictionary(),
+                });
+                db.Flush();
+            }
+
+            using var db2 = new XodContext(path);
+
+            // Empty map with OrdinalIgnoreCase or culture comparer matches only the empty map row, not the non-empty one.
+            Assert.Equal(1, Assert.Single(db2.Query(new DictRow { Map = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase) })).Id);
+            Assert.Equal(1, Assert.Single(db2.Query(new DictRow { Map = new Dictionary<string, int>(trIgnoreCase) })).Id);
+
+            // Built-in sorted, immutable and frozen map properties in an example ignore comparer attributes too.
+            Assert.Equal(1, Assert.Single(db2.Query(new AllBuiltInRow
+            {
+                Sorted = new SortedDictionary<string, int>(StringComparer.OrdinalIgnoreCase) { ["k"] = 1 },
+            })).Id);
+            Assert.Equal(1, Assert.Single(db2.Query(new AllBuiltInRow
+            {
+                Immutable = ImmutableDictionary.CreateRange(StringComparer.InvariantCulture, new[] { KeyValuePair.Create("k", 2) }),
+            })).Id);
+            Assert.Equal(1, Assert.Single(db2.Query(new AllBuiltInRow
+            {
+                Frozen = new[] { KeyValuePair.Create("k", 3) }.ToFrozenDictionary(trIgnoreCase),
+            })).Id);
+        }
     }
 }

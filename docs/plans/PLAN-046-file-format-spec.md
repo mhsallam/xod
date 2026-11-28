@@ -277,10 +277,20 @@ Property element shapes:
 | Shape | Marked by | Content |
 | :--- | :--- | :--- |
 | scalar | no `collType`/`refType` | text; CDATA when `[Markup]` |
-| map | `collType="dictionary"` | one `<Entry key="k">value</Entry>` per entry, the value in scalar form; a null value is marked as a null property is (`<Entry key="k" nil="true" />`); an empty map has no entries |
+| map | `collType="dictionary"`, optional `comparer` (`culture`, `options` when `comparer="culture"`) | one `<Entry key="k">value</Entry>` per entry, the value in scalar form; a null value is marked as a null property is (`<Entry key="k" nil="true" />`); an empty map has no entries |
 | scalar list | `dataType="System.String" collType="generic"` (or `"array"`) | one child per item, in order, named by the item type's short name (`String`, `Int32`; a nullable type's by its underlying type's, `Int32` for `int?`), text value; a null item is marked (`<String nil="true" />`) |
 | entity list | `dataType`, `collType`, `refType` | one child per item, named by the item's short name: `<Order Id="1">30ee1031c.ec4cb8f22</Order>` |
 | entity | `refType` | the item code as text, key attributes |
+
+A string-keyed map written with a non-default well-known string comparer records `comparer` on its element:
+`Ordinal`, `OrdinalIgnoreCase`, `InvariantCulture`, `InvariantCultureIgnoreCase`, or `culture` together with
+`culture` (a predefined BCP-47 culture name, e.g. `tr-TR`) and `options` (comma-separated .NET `CompareOptions`
+names, e.g. `None` or `IgnoreCase`) (`PLAN-099`, `ISS-233`). Default comparers (`EqualityComparer<string>.Default`,
+`Comparer<string>.Default`), custom comparer classes, non-predefined cultures, non-string keys, and map types
+without a public comparer property write no comparer attributes. A reader that honours them refuses unknown
+`comparer` values, stray `culture`/`options` attributes, non-string keys carrying a comparer, or a culture
+unavailable on the reading machine; a reader that doesn't know them (2.1.0 and earlier) ignores them and reads
+the map under its default comparer.
 
 Up to 2.0.1 a map's null value was stored as empty text (it read back as `""`), an empty map was omitted
 (it read back as null), a list's null item was left out, and a list of a nullable type couldn't be stored

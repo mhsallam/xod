@@ -136,6 +136,16 @@ namespace Xod.Helpers
             }
         }
 
+        /// <summary>Removes any recorded comparer attributes from a map element so example matching ignores the comparer (ISS-232).</summary>
+        public static void RemoveFrom(XElement mapElement)
+        {
+            if (mapElement == null)
+                return;
+            mapElement.Attribute(ComparerAttribute)?.Remove();
+            mapElement.Attribute(CultureAttribute)?.Remove();
+            mapElement.Attribute(OptionsAttribute)?.Remove();
+        }
+
         /// <summary>Reads a recorded comparer from a map element; throws <see cref="DatabaseFileException"/> on unknown, stray, or malformed attributes.</summary>
         public static StoredComparer Read(XElement mapElement, string contextName)
         {

@@ -77,14 +77,26 @@ namespace Xod.Engines.Xml
                 // row).
                 foreach (var prop in test.ByForm.ToArray())
                 {
-                    bool written = prop.ValuePosition == ValuePosition.Attribute
-                        ? test.Written.Attribute(prop.PropertyName) != null
-                        : test.Written.Element(prop.PropertyName) != null;
-                    if (!written)
+                    if (prop.ValuePosition == ValuePosition.Attribute)
+                    {
+                        if (test.Written.Attribute(prop.PropertyName) == null)
+                        {
+                            test.ByForm.Remove(prop);
+                            test.Set.Remove(prop);
+                        }
+                        continue;
+                    }
+                    var writtenElement = test.Written.Element(prop.PropertyName);
+                    if (writtenElement == null)
                     {
                         test.ByForm.Remove(prop);
                         test.Set.Remove(prop);
+                        continue;
                     }
+                    // ISS-232: a map's comparer attributes take no part in an example match, so an example matches rows
+                    // with the same entries written under another comparer or before TASK-115.
+                    if (prop.TypeCategory == PropertyTypeCategory.Dictionary)
+                        StoredComparer.RemoveFrom(writtenElement);
                 }
             }
             return test;
