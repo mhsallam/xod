@@ -1,8 +1,8 @@
 # PLAN-102: a check that only reads a row reads it as a read does
 
 - **Task ID**: `TASK-118`
-- **Status**: Proposed (2026-11-27)
-- **Issues**: `ISS-231` (`ISS-234` filed for outside-cascade read-only callers)
+- **Status**: Done (2026-11-28)
+- **Issues**: `ISS-231` (resolved); `ISS-234` (filed for outside-cascade read-only callers)
 - **Related**: `PLAN-096` (`TASK-112`: the parent that lists a child, which added the check), `PLAN-100` (where the
   loss was measured), `ISS-113` (the same class of bug, in a raw writer)
 
@@ -164,7 +164,8 @@ clean stamps, as in `PLAN-100`.
 
 ## 7. As built
 
-*(In progress — code, tests, breaks and caller sort complete for checkpoint 3; measurement and final verdict pending checkpoint 4.)*
+- **Verdict:** **clean with named debt** — the cause is removed at the owners for the cascade/listing read paths and raw-page delete misses (`LocatePageUnlocked`, `GetRawData`, `RowExists`, `ItemCodeByKeys`, `RowToChange`), while outside-cascade read-only / duplicate item-code callers are filed in `ISS-234` and remaining internal copies in `XmlEngine` and `IOService` are named below.
+- **Commits:** `0fd7281` (implementation, tests, caller sort, `ISS-234`), followed by the checkpoint 4 commit adding the benchmark results and closing records.
 
 ### Caller sort (`RowToChange`, `OpenFileOrCreate<TablePage>`, `GetRowByCode` in `src/Xod/Engines`)
 
@@ -213,3 +214,125 @@ clean stamps, as in `PLAN-100`.
   `UpdateItem` at `XmlEngine.Mutations.cs:580`) and `RawPageForRead` (`IOService.RawPages.cs:310`, five callers) still
   decide on their own how the cache holds a page. Outside-cascade read-only / duplicate code-lookup callers are tracked
   in `ISS-234`.
+
+### Tests, guard breaks and review
+
+- **Tests first, seen red:** `tests/Xod.Tests/XodReadLeavesPageRawTests.cs` ran against `9fdcdcf` before production edits:
+  **17 failed, 8 passed, 25 total** (all 17 raw-page guard cases red; all 8 baseline behaviour cases green). After
+  revisions (`R14–R16`), the final suite has **27 cases** (all green on `net8.0` and `net9.0`).
+- **Guard breaks (9/9 caught, each restored cleanly):**
+  1. `ListedByAnotherParent` child read (`XmlEngine.Listing.cs:216`) back to `RowToChange(childCode)?.Row`: 15 failed.
+  2. `ListedByAnotherParent` named parent check (`XmlEngine.Listing.cs:225`) back to `RowToChange(named) != null`: 6 failed.
+  3. `ParseParent` stale entry check (`XmlEngine.Relations.cs:439`) back to `RowToChange(byKey.Value)?.Row == null`: 1 failed (`ParseParent_stale_entry_check_leaves_checked_child_page_raw`).
+  4. `ParentCodeByStoredKeys` (`XmlEngine.Listing.cs:174`) back to `GetRow`: 3 failed.
+  5. `CodeByEntryKeys` (`XmlEngine.Mutations.cs:1400`) back to `GetRow`: 1 failed (`Cascade_delete_of_key_only_legacy_child_entry_leaves_pages_raw`).
+  6. `ItemCodeByKeys` (`XmlEngine.Queries.cs:1212`) switched to uncached `PageForReading` on unindexed scan: 2 failed (`Unindexed_parent_key_lookup_reuses_cached_pages_across_children` on both `Xml` and `Json`).
+  7. `IOService.TryDeleteRow` (`IOService.RawPages.cs:462`) falling through to `OpenFileOrCreate` on a `PageLookupKind.Raw` miss: 2 failed (`Cascade_delete_with_stale_child_entry_on_live_raw_page_leaves_page_raw`, `Self_cascade_cycle_leaves_node_page_raw`).
+  8. `IOService.LocatePageUnlocked` skipping the raw path: 17 failed (all 17 raw-page guard cases).
+  9. `IOService.PageHoldsRow` (`IOService.RowCodes.cs:54`) using `rawPage.HoldsCode(rowCode)` unconditionally: 1 failed (`PageHoldsRow_finds_live_row_on_page_created_by_current_process_without_promoting_page`).
+- **Independent review (`R1–R17`):** caught the unindexed `PageForReading` 19–34x regression (`R14`, resolved by keeping
+  unindexed `ItemCodeByKeys` on cached `StoredRows` with a deterministic deserialization-count guard), unified the three
+  cache-lookup paths under `LocatePageUnlocked` (`R15`), documented the `CodedHere` guard (`R16`), expanded `ISS-234`
+  with duplicated stale-index semantics and remaining callers (`R17`), and named remaining `IOService` copies and the
+  `TryDeleteRow` `typeof(TablePage)` cold-fallback type above.
+
+### Benchmark results (`9fdcdcf` vs `0fd7281`)
+
+Measured on one machine on mains power under `.NET 9` (`XodBench v2`, Release), both commits built in sibling detached
+worktrees (removed afterwards).
+
+- **Base:** `9fdcdcf` (parent of the fix commit).
+- **Head:** `0fd7281` (fix commit).
+- **Schedule:** three alternating rounds (`base, head, base, head, base, head`) of `relational / 10k` (`--iterations 3`),
+  followed by one iteration per build of `relational / 40k` (`--iterations 1`).
+- **Discarded earlier attempts:** (1) an initial run was discarded after a runner script stdout-capture bug dropped the
+  four base JSON files before worktree removal; (2) a second run completed all 8 files cleanly but was discarded because
+  a mid-session host power-state shift caused ~3x bimodal swings across rounds (`xod-json`, `xod-bin`) and shifted
+  control engine `litedb` by `-51%` to `-86%` between the 40k base and head runs.
+- **Cleanliness:** all 8 committed result files below carry `GitWorkingTree: "clean"` and zero `Error` entries.
+- **Control engines (`sqlite`, `litedb`):** at `10k`, 19/20 metrics stayed within noise (only `sqlite` `productInsertMs`
+  moved `10.27 -> 8.61 ms` with overlapping spreads `9.21..10.29` vs `7.92..9.34`); at `40k`, controls remained steady
+  (`sqlite` `graphInsertMs` `-0.6%`, `litedb` `graphInsertMs` `-2.8%`).
+
+Committed result files under `benchmarks/results/`:
+
+- Base (`9fdcdcf`): `bench-v2.1.0-9fdcdcf-20261128_163229.json` (R1), `..._163659.json` (R2), `..._164053.json` (R3),
+  `..._164429.json` (40k).
+- Head (`0fd7281`): `bench-v2.1.0-0fd7281-20261128_163436.json` (R1), `..._163901.json` (R2), `..._164241.json` (R3),
+  `..._164615.json` (40k).
+
+#### relational / 10k (3 rounds x 3 iterations; median of round medians)
+
+| Engine | Metric | Base (`9fdcdcf`) | Base spread (min..max) | Head (`0fd7281`) | Head spread (min..max) | Change | Status |
+|---|---|---:|---|---:|---|---:|---|
+| `xod-xml` | `productInsertMs` | 45.29 | 40.81..45.49 | 40.84 | 38.60..46.13 | -9.8% | within noise |
+| `xod-xml` | `graphInsertMs` | 5368.1 | 4998.8..5716.0 | 5310.3 | 4897.8..6106.1 | -1.1% | within noise |
+| `xod-xml` | `closeMs` | 2.58 | 2.46..2.83 | 2.50 | 2.35..2.97 | -3.0% | within noise |
+| `xod-xml` | `sizeMB` | 102.8 | 102.8..102.8 | 102.8 | 102.8..102.8 | +0.0% | within noise |
+| `xod-xml` | `coldOpenLoadGraphMs` | 54.39 | 53.74..59.99 | 55.45 | 51.29..65.27 | +1.9% | within noise |
+| `xod-xml` | `loadGraph200Ms` | 539.0 | 514.8..625.8 | 522.5 | 485.7..627.7 | -3.1% | within noise |
+| `xod-xml` | `ordersByStatus10Ms` | 124.7 | 114.0..127.6 | 124.7 | 95.75..147.4 | +0.0% | within noise |
+| `xod-xml` | `updateStatus200Ms` | 542.9 | 528.8..593.7 | 584.9 | 504.7..602.8 | +7.7% | within noise |
+| `xod-xml` | `cascadeDelete100Ms` | 986.5 | 975.9..1027.6 | 186.7 | 182.1..189.1 | -81.1% | **gain** |
+| `xod-xml` | `peakWorkingSetMB` | 843.8 | 842.9..845.1 | 738.4 | 737.3..738.6 | -12.5% | **gain** |
+| `xod-json` | `productInsertMs` | 65.15 | 61.12..66.58 | 55.95 | 53.50..64.68 | -14.1% | within noise |
+| `xod-json` | `graphInsertMs` | 6738.9 | 6123.7..7277.5 | 6571.1 | 6002.7..6684.2 | -2.5% | within noise |
+| `xod-json` | `closeMs` | 2.85 | 2.50..2.99 | 2.59 | 2.47..2.95 | -9.0% | within noise |
+| `xod-json` | `sizeMB` | 444.0 | 444.0..444.0 | 444.0 | 444.0..444.0 | +0.0% | within noise |
+| `xod-json` | `coldOpenLoadGraphMs` | 355.2 | 304.0..364.3 | 327.2 | 298.5..373.0 | -7.9% | within noise |
+| `xod-json` | `loadGraph200Ms` | 2897.6 | 2797.8..3128.2 | 2900.3 | 2707.9..3216.6 | +0.1% | within noise |
+| `xod-json` | `ordersByStatus10Ms` | 15.32 | 13.31..16.08 | 15.31 | 13.88..16.21 | -0.1% | within noise |
+| `xod-json` | `updateStatus200Ms` | 455.7 | 390.5..465.2 | 453.1 | 395.1..502.9 | -0.6% | within noise |
+| `xod-json` | `cascadeDelete100Ms` | 649.5 | 575.6..665.1 | 673.9 | 559.0..682.5 | +3.7% | within noise |
+| `xod-json` | `peakWorkingSetMB` | 2603.5 | 2599.6..2606.2 | 2601.1 | 2598.3..2601.4 | -0.1% | within noise |
+| `xod-bin` | `productInsertMs` | 63.03 | 57.87..64.98 | 63.21 | 55.61..68.70 | +0.3% | within noise |
+| `xod-bin` | `graphInsertMs` | 6965.3 | 5867.2..7180.3 | 6765.2 | 5825.4..7009.7 | -2.9% | within noise |
+| `xod-bin` | `closeMs` | 2.91 | 2.46..2.92 | 2.48 | 2.38..2.78 | -14.6% | within noise |
+| `xod-bin` | `sizeMB` | 22.58 | 22.58..22.59 | 22.58 | 22.58..22.60 | -0.0% | within noise |
+| `xod-bin` | `coldOpenLoadGraphMs` | 133.1 | 119.1..144.5 | 133.1 | 122.5..134.8 | -0.0% | within noise |
+| `xod-bin` | `loadGraph200Ms` | 2917.9 | 2716.5..3090.4 | 2903.9 | 2663.4..3130.6 | -0.5% | within noise |
+| `xod-bin` | `ordersByStatus10Ms` | 14.43 | 12.48..16.31 | 16.15 | 13.26..16.17 | +11.9% | within noise |
+| `xod-bin` | `updateStatus200Ms` | 482.3 | 477.6..565.9 | 500.5 | 468.5..574.2 | +3.8% | within noise |
+| `xod-bin` | `cascadeDelete100Ms` | 773.7 | 707.6..841.5 | 764.6 | 712.7..769.0 | -1.2% | within noise |
+| `xod-bin` | `peakWorkingSetMB` | 725.5 | 724.5..726.9 | 724.2 | 723.6..728.7 | -0.2% | within noise |
+| `sqlite` | `graphInsertMs` | 691.2 | 626.7..740.3 | 688.5 | 620.4..764.4 | -0.4% | within noise |
+| `sqlite` | `cascadeDelete100Ms` | 14.60 | 12.17..16.10 | 12.61 | 11.57..16.55 | -13.6% | within noise |
+| `litedb` | `graphInsertMs` | 2675.7 | 2528.7..2968.2 | 2717.2 | 2485.4..2994.8 | +1.5% | within noise |
+| `litedb` | `cascadeDelete100Ms` | 103.7 | 101.2..113.5 | 102.3 | 87.82..106.6 | -1.4% | within noise |
+
+#### relational / 40k (single iteration per build)
+
+| Engine | Metric | Base (`9fdcdcf`) | Head (`0fd7281`) | Change |
+|---|---|---:|---:|---:|
+| `xod-xml` | `productInsertMs` | 39.03 | 37.52 | -3.9% |
+| `xod-xml` | `graphInsertMs` | 14506.1 | 14413.7 | -0.6% |
+| `xod-xml` | `closeMs` | 2.57 | 2.41 | -6.1% |
+| `xod-xml` | `sizeMB` | 412.4 | 412.4 | +0.0% |
+| `xod-xml` | `coldOpenLoadGraphMs` | 54.79 | 64.98 | +18.6% |
+| `xod-xml` | `loadGraph200Ms` | 1089.9 | 1117.1 | +2.5% |
+| `xod-xml` | `ordersByStatus10Ms` | 418.9 | 416.6 | -0.6% |
+| `xod-xml` | `updateStatus200Ms` | 1013.9 | 993.4 | -2.0% |
+| `xod-xml` | `cascadeDelete100Ms` | 942.9 | 280.8 | -70.2% |
+| `xod-xml` | `peakWorkingSetMB` | 2912.8 | 2914.5 | +0.1% |
+| `xod-json` | `graphInsertMs` | 20003.4 | 20317.1 | +1.6% |
+| `xod-json` | `cascadeDelete100Ms` | 1689.9 | 1803.1 | +6.7% |
+| `xod-json` | `peakWorkingSetMB` | 6786.2 | 6601.0 | -2.7% |
+| `xod-bin` | `graphInsertMs` | 19359.8 | 19188.4 | -0.9% |
+| `xod-bin` | `cascadeDelete100Ms` | 2088.9 | 2014.1 | -3.6% |
+| `xod-bin` | `peakWorkingSetMB` | 2273.5 | 2267.8 | -0.2% |
+| `sqlite` | `graphInsertMs` | 2255.1 | 2242.3 | -0.6% |
+| `sqlite` | `cascadeDelete100Ms` | 19.71 | 18.16 | -7.9% |
+| `litedb` | `graphInsertMs` | 8839.0 | 8594.9 | -2.8% |
+| `litedb` | `cascadeDelete100Ms` | 114.2 | 123.3 | +8.0% |
+
+#### Reading the numbers
+
+- **`xod-xml` `cascadeDelete100Ms`:** at `10k`, drops from `986.5 ms` (`975.9..1027.6`) to `186.7 ms` (`182.1..189.1`,
+  **`-81.1%`**, 5.3x faster), matching the expected `2.1.0` baseline (~140 ms) plus `TASK-114`'s ~35 ms savepoint cost.
+  At `40k`, drops from `942.9 ms` to `280.8 ms` (**`-70.2%`**, 3.4x faster, matching `PLAN-100`'s ~3.2x `ISS-231` ratio).
+- **`xod-xml` `peakWorkingSetMB`:** at `10k`, drops from `843.8 MB` (`842.9..845.1`) to `738.4 MB` (`737.3..738.6`,
+  **`-105.4 MB`**, `-12.5%`). At `40k`, peak working set stays flat (`2912.8 -> 2914.5 MB`, `+0.1%`) because the 40k peak
+  is reached during `graphInsertMs` before `cascadeDelete100Ms` runs.
+- **No regressions:** all 8 other `xod-xml` metrics and all 20 `xod-json` / `xod-bin` metrics at `10k` are within noise.
+  At `40k` (single iteration), `xod-xml` `coldOpenLoadGraphMs` (`54.79 -> 64.98 ms`) falls inside the normal `51..65 ms`
+  cold-open spread seen at `10k`.
