@@ -71,8 +71,8 @@ instance of the class holds it, so give the property an initializer: `public int
 
 This guide is for 1.x and `Xod.Core` applications. An application already on 2.0.x upgrades by the checklist on the
 site ([Upgrading](https://xod.sabaeon.com/docs/upgrading)) and the release notes of each version
-([`RELEASE-NOTES-2.0.2.md`](RELEASE-NOTES-2.0.2.md), [`RELEASE-NOTES-2.0.3.md`](RELEASE-NOTES-2.0.3.md) and
-[`RELEASE-NOTES-2.1.0.md`](RELEASE-NOTES-2.1.0.md), each from its section "Upgrading from"). One rule holds for every upgrade: don't open one database from two versions at once.
+([`RELEASE-NOTES-2.0.2.md`](RELEASE-NOTES-2.0.2.md), [`RELEASE-NOTES-2.0.3.md`](RELEASE-NOTES-2.0.3.md),
+[`RELEASE-NOTES-2.1.0.md`](RELEASE-NOTES-2.1.0.md) and [`RELEASE-NOTES-2.2.0.md`](RELEASE-NOTES-2.2.0.md), each from its section "Upgrading from"). One rule holds for every upgrade: don't open one database from two versions at once.
 Close every context of the old version first: an older version takes none of the locks a newer one relies on.
 
 ## 4. New Capabilities Available When You Need Them
