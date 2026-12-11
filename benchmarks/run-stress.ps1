@@ -1,4 +1,4 @@
-# The publishing run (docs/plans/PLAN-043-stress-publishing-run.md): capacity runs, then one soak,
+# The publishing stress run: capacity runs, then one soak,
 # from a committed tree on mains power. Start it from anywhere and leave the machine alone; with the
 # defaults it takes about 70 minutes. Results land in benchmarks/results/stress.
 #

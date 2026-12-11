@@ -1,4 +1,4 @@
-![XOD](https://raw.githubusercontent.com/mhsallam/xod/main/docs/screens/logo.svg)
+![XOD](https://raw.githubusercontent.com/mhsallam/xod/main/assets/logo.svg)
 
 # XOD
 
@@ -80,7 +80,7 @@ crash, use a transaction: a commit that a crash cuts short is undone at the next
 ## Numbers
 
 One Windows machine, 100,000 rows, same schema and same operations for each engine. Full detail, raw
-result files and the losing metrics are on the benchmark page in the `xod-site` repository.
+result files and the losing metrics are on the [benchmark page](https://xod.sabaeon.com/benchmarks).
 
 | 250 MB | XOD (XML) | SQLite | LiteDB |
 | :--- | ---: | ---: | ---: |
@@ -129,7 +129,7 @@ command-line tool for stats, conversion and encryption.
 The engine targets .NET 8 and .NET 9. The test suite covers the API, stress, referential integrity,
 crash safety, migration from a real 1.x database, format equivalence, a million rows, a differential
 check against SQLite and the public API surface, with no skips, on Windows and Linux. The
-release gate is in [docs/TEST-PLAN-2.0.md](https://github.com/mhsallam/xod/blob/main/docs/TEST-PLAN-2.0.md).
+release gate runs locally via `node tools/gate.mjs`.
 
 ## Licence
 

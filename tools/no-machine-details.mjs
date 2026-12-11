@@ -3,14 +3,12 @@
 // logical-processor count, affinity mask, RAM size, GPU, OS build or .NET patch level. Results say "one machine".
 // The benchmark harness keeps the machine out of what it writes by construction (Machine.RecordPath writes it to
 // a record git ignores); this check covers what people and agents write by hand, which is text, so it reads text.
-// It is the one list of what counts: xod-site runs this file too, from the xod2 checkout beside it. It checks
-// itself like any other file, so each pattern is written not to match its own text (R[y]zen, not the word);
-// xod-site's contract test (scripts/machine-details.test.mjs) runs it on this file.
+// It is the one list of what counts: the website build runs this file too. It checks
+// itself like any other file, so each pattern is written not to match its own text (R[y]zen, not the word).
 //
 //   node tools/no-machine-details.mjs              the files staged for commit (the pre-commit hook, .githooks)
 //   node tools/no-machine-details.mjs --all        every tracked file (a step of the gate)
-//   node tools/no-machine-details.mjs --dir <dir>  every file under a folder, tracked or not (xod-site's deploy.sh
-//                                                  runs it on dist/, which is what it publishes)
+//   node tools/no-machine-details.mjs --dir <dir>  every file under a folder, tracked or not (used on built site output)
 //
 // Exits 1 and names each file and line that matches; exits 2 when there is nothing it can check (a missing or
 // empty folder). Reword the line ("the performance cores", "every logical processor", "one machine"); don't add an

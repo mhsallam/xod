@@ -1,8 +1,7 @@
 # XOD conformance set
 
 The judge for "one answer everywhere": every XOD implementation (the C# library today; a Rust core and the
-browser later) must give these answers for these files. The design is in
-[`docs/plans/PLAN-047-conformance-set.md`](../docs/plans/PLAN-047-conformance-set.md).
+browser later) must give these answers for these files.
 
 | Folder | What |
 | :--- | :--- |
@@ -35,5 +34,4 @@ dotnet run --project conformance/Xod.Conformance -f net9.0 -- cases
 node conformance/format/read.mjs --write
 ```
 
-Rewrite the fixtures (`-- data`) only when the dataset or the file format changes on purpose, and say why
-in PLAN-047.
+Rewrite the fixtures (`-- data`) only when the dataset or the file format changes on purpose.

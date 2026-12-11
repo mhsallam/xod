@@ -22,7 +22,7 @@ is not in git: its numbers are a work-in-progress reading, not a release result.
 
 ## The one rule
 
-The site publishes no machine identity (CPU, threads, memory, OS build, runtime patch level). Since 2026-11-07 result files do not carry it either: XodBench writes it to a git-ignored record beside each result (`.machine/<result>.json`, `Machine.RecordPath`) for reproducing a run, keeping only the mains-power reading and the .NET major version in the result. Result files from before that date still carry it and are not published. The site's data build refuses machine identity (`xod-site/scripts/public-data.mjs`).
+The website publishes no machine identity (CPU, threads, memory, OS build, runtime patch level). Since 2026-11-07 result files do not carry it either: XodBench writes it to a git-ignored record beside each result (`.machine/<result>.json`, `Machine.RecordPath`) for reproducing a run, keeping only the mains-power reading and the .NET major version in the result. Result files from before that date still carry it and are not published. The benchmark site data build refuses machine identity.
 
 A number is quotable only when its result file is committed and its stamp is `clean`. Anything
 else is a working note. That rule exists because the numbers published for v1.2.2 through v1.2.5
@@ -31,11 +31,11 @@ computed from a data set that no longer exists.
 
 For the stress runs (`stress/`) the rule is enforced, not only stated: the harness stamps a tree with
 any change outside `benchmarks/results/` as `-dirty` (untracked files included), `--publishable`
-refuses to start such a run, and the site (`xod-site/scripts/stress-summary.mjs`) voids one (PLAN-043).
+refuses to start such a run, and the site build voids one.
 
 ## Rendering
 
-The dashboard is the `xod-site` repository (Astro), built from these files. This repo renders nothing.
+The dashboard is published at [xod.sabaeon.com/benchmarks](https://xod.sabaeon.com/benchmarks), built from these files. This repo renders nothing.
 
 ## Lookup warm-up
 
@@ -50,8 +50,7 @@ are **not comparable** with the current set.
 
 ## Page size
 
-The harness runs XOD at 512 KB pages by default. `XOD_PAGE_SIZE=<kilobytes>` overrides it, which is
-how the page-size sweep in `docs/plans/PLAN-035-page-size-sweep.md` was run:
+The harness runs XOD at 512 KB pages by default. `XOD_PAGE_SIZE=<kilobytes>` overrides it:
 
 ```powershell
 $env:XOD_PAGE_SIZE = 64

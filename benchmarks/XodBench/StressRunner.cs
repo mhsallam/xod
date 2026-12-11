@@ -119,7 +119,7 @@ public static class StressRunner
 
         if (o.Publishable)
         {
-            // Mirrors what the site will not publish (xod-site scripts/stress-summary.mjs, provenanceReasons),
+            // Mirrors the publishability checks enforced by the benchmark site data build,
             // which stays the judge of the file; this only refuses before an hour is spent on such a run.
             string why = commit == null ? "no commit could be read"
                 : commit.EndsWith("-dirty", StringComparison.Ordinal) ? $"the tree has changes that are not committed ({commit})"
