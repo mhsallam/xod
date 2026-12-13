@@ -82,15 +82,15 @@ crash, use a transaction: a commit that a crash cuts short is undone at the next
 One Windows machine, 100,000 rows, same schema and same operations for each engine. Full detail, raw
 result files and the losing metrics are on the [benchmark page](https://xod.sabaeon.com/benchmarks).
 
-| 250 MB | XOD (XML) | SQLite | LiteDB |
+| 250 MB | XOD (.NET XML) | SQLite | LiteDB |
 | :--- | ---: | ---: | ---: |
-| Bulk load | **1,183 ms** | 2,037 ms | 2,487 ms |
-| 1,000 lookups by key | **4.5 ms** | 7.1 ms | 41.6 ms |
-| 20 indexed queries | **20 ms** | 43 ms | 119 ms |
-| Page to row 90,000 | **0.2 ms** | 20 ms | 154 ms |
-| 100 updates + 100 deletes | 51 ms | **4.9 ms** | 18 ms |
+| Bulk load | **971 ms** | 2,627 ms | 3,270 ms |
+| 1,000 lookups by key | **4.7 ms** | 7.7 ms | 54.9 ms |
+| 20 indexed queries | **19.7 ms** | 48.8 ms | 135.6 ms |
+| Page to row 90,000 | **0.2 ms** | 25.3 ms | 164.0 ms |
+| 100 updates + 100 deletes | 57.9 ms | **6.0 ms** | 20.8 ms |
 | Size on disk | **254 MB** | 395 MB | 293 MB |
-| Peak memory | **410 MB** | 455 MB | 692 MB |
+| Peak memory | **404 MB** | 455 MB | 692 MB |
 
 Fastest in each row is in bold.
 
@@ -107,8 +107,8 @@ the whole database is a directory you can copy or commit.
 It is not the right tool for every job:
 
 - **Several processes writing to one database.** One `XodContext` owns the database at a time, and a
-  second open, in that process or another, is refused. Inside that context XOD is concurrent - many readers and a queued writer, the case the 140,000 reads/second
-  figure measures - but it is a library, not a shared server. If several services must write the same
+  second open, in that process or another, is refused. Inside that context XOD is concurrent — many readers and a queued writer, the case the 105,000 reads/second
+  figure measures — but it is a library, not a shared server. If several services must write the same
   data, use a server database.
 - **A tight loop of single-row writes.** SQLite is faster at that operation - about ten times on the
   250 MB set, and more at 1 GB. XOD spends its effort on bulk load, reads and paging instead.
@@ -123,8 +123,11 @@ The full numbers, including the cases above, are on the benchmark page.
 Concurrency is per table: many readers and a queued writer inside the process that owns the folder.
 Transactions with a commit journal; primary, unique and secondary indexes; one-to-many,
 many-to-many and self joins; cascade delete; `[Required]` validation; AES-256-GCM property encryption;
-`Select<T>(skip, take)` paging; SQL `SELECT` from .NET and the `xod query` command; `record`, `DateOnly`, `TimeOnly` and `Dictionary<K,V>`; and a
-command-line tool for stats, conversion and encryption.
+`Select<T>(skip, take)` paging; SQL `SELECT` from .NET; `record`, `DateOnly`, `TimeOnly` and `Dictionary<K,V>`.
+
+## Rust, WebAssembly & the `xod` CLI
+
+The same XOD file format and SQL dialect also ship in native Rust and WebAssembly in [`mhsallam/xod-rs`](https://github.com/mhsallam/xod-rs), including the standalone native [`xod` CLI](https://xod.sabaeon.com/docs/cli/) (`stats`, `verify`, `query`, `convert`, `secure`, `loose`, `compact`, `pack`/`.xodx`) and a browser WebAssembly runtime. Both implementations are checked against the shared conformance suite in `conformance/`.
 
 The engine targets .NET 8 and .NET 9. The test suite covers the API, stress, referential integrity,
 crash safety, migration from a real 1.x database, format equivalence, a million rows, a differential
