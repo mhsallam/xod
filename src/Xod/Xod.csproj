@@ -8,7 +8,7 @@
     <AssemblyName>Xod</AssemblyName>
     <RootNamespace>Xod</RootNamespace>
     <PackageId>Xod</PackageId>
-    <Version>2.2.0</Version>
+    <Version>2.2.1</Version>
     <Authors>Mohammed Sallam</Authors>
     <Product>XOD - embedded object database for .NET</Product>
     <PackageLicenseExpression>Apache-2.0</PackageLicenseExpression>
@@ -19,7 +19,7 @@
     <RepositoryUrl>https://github.com/mhsallam/xod</RepositoryUrl>
     <RepositoryType>git</RepositoryType>
     <PackageTags>database;embedded-database;embedded;nosql;object;dotnet;csharp;xml;json;sql</PackageTags>
-    <PackageReleaseNotes>2.2.0: failed writes leave nothing behind in buffered mode and in transactions; buffered InsertRange, Delete and DeleteWhere wait for Flush(); crash-safe write ordering keeps pages on disk while a table names them and deletes unnamed crash pages at open; row codes are unique per page; string-keyed maps store and restore their StringComparer; IDictionary, IReadOnlyDictionary, ReadOnly, Immutable and Frozen maps supported; derived overrides inherit base attributes; Guid? Id is an autonumber by convention; self-referencing ForeignKey cascades; DatabaseOptions.Legacy1xDigests and CLI --password-env/--password-stdin. Read https://xod.sabaeon.com/docs/upgrading before upgrading. All notes: https://github.com/mhsallam/xod/releases/tag/v2.2.0. XOD 2.0: a rework of the 2017 library. Versions before 2.0.0 (0.1.x and the 1.0.0 betas) were MIT; 2.0.0 is Apache-2.0. Migration guide from 1.x: https://xod.sabaeon.com/docs/migrating</PackageReleaseNotes>
+    <PackageReleaseNotes>2.2.1: lock-free steady-state reads (IndexService, IOService page caches, ScalableReadWriteLock, striped TransactionTurns) for linear multi-threaded read scaling; SQL parameter subscripts without parentheses (?['key'], @m['key']); read-only XML callers and unified ItemCodeByKeys lookups keep pages raw; transaction before-image capture runs in Changing before DOM edits. Drop-in compatible with 2.2.0. All notes: https://github.com/mhsallam/xod/releases/tag/v2.2.1. Migration guide from 1.x: https://xod.sabaeon.com/docs/migrating</PackageReleaseNotes>
     <Description>XOD is an embedded, object-oriented database for .NET: native POCOs, concurrent readers and writers behind a commit journal, three storage formats (XML, JSON, Binary) and no server to run.</Description>
     <GenerateDocumentationFile>true</GenerateDocumentationFile>
     <NoWarn>$(NoWarn);1591</NoWarn>
