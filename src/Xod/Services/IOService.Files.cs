@@ -202,12 +202,9 @@ namespace Xod.Services
         internal bool FileExists(string fileName)
         {
             if (string.IsNullOrEmpty(fileName)) return false;
-            string normalizedName = Path.GetFileName(fileName);
-            lock (syncLock)
-            {
-                if (cachedFiles.ContainsKey(normalizedName) || cachedRawPages.ContainsKey(normalizedName))
-                    return true;
-            }
+            string normalizedName = NormalizeName(fileName);
+            if (cachedFiles.ContainsKey(normalizedName) || cachedRawPages.ContainsKey(normalizedName))
+                return true;
             string fullPath = Path.IsPathRooted(fileName) ? fileName : Path.Combine(root, fileName);
             return OnDiskHere(fullPath);
         }
@@ -219,14 +216,20 @@ namespace Xod.Services
 
         internal XFile OpenFileOrCreate(string fileName, Type type = null, bool openOnly = false, bool preSave = false)
         {
-            string normalizedName = Path.GetFileName(fileName);
+            string normalizedName = NormalizeName(fileName);
+            if (cachedFiles.TryGetValue(normalizedName, out var cachedHit))
+            {
+                cachedHit.Touch();
+                return cachedHit.File;
+            }
+
             string filePath = Path.IsPathRooted(fileName) ? fileName : Path.Combine(root, normalizedName);
 
             lock (syncLock)
             {
                 if (cachedFiles.TryGetValue(normalizedName, out var item))
                 {
-                    item.LastCheckout = DateTime.UtcNow;
+                    item.Touch();
                     return item.File;
                 }
 
@@ -474,10 +477,9 @@ namespace Xod.Services
         // the file without its cost, so the cache counted bytes it no longer held, and evicted sooner than it needed to.
         private void ForgetCachedFileUnlocked(string name)
         {
-            if (cachedFiles.TryGetValue(name, out var entry))
+            if (cachedFiles.TryRemove(name, out var entry))
             {
                 cachedFileBytes -= entry.CostBytes;
-                cachedFiles.Remove(name);
             }
         }
 

@@ -21,34 +21,31 @@ namespace Xod.Services
             bool useRawByteCache = string.IsNullOrEmpty(Password) && storageSerializer.Format == StorageFormat.Xml;
             HashSet<string> missingSet = null;
             List<RawPageBuffer> unindexedCachedPages = null;
-            lock (syncLock)
+            foreach (var code in candidateCodes)
             {
-                foreach (var code in candidateCodes)
+                if (string.IsNullOrEmpty(code))
+                    continue;
+
+                int dot = code.IndexOf('.');
+                if (dot <= 0)
+                    continue;
+
+                string pageFileName = code.Substring(0, dot) + ".xpag";
+                if (cachedFiles.ContainsKey(pageFileName))
+                    continue;
+
+                if (useRawByteCache && cachedRawPages.TryGetValue(pageFileName, out var existingRaw) && existingRaw != null)
                 {
-                    if (string.IsNullOrEmpty(code))
-                        continue;
-
-                    int dot = code.IndexOf('.');
-                    if (dot <= 0)
-                        continue;
-
-                    string pageFileName = code.Substring(0, dot) + ".xpag";
-                    if (cachedFiles.ContainsKey(pageFileName))
-                        continue;
-
-                    if (useRawByteCache && cachedRawPages.TryGetValue(pageFileName, out var existingRaw) && existingRaw != null)
+                    if (existingRaw.RowIndex == null)
                     {
-                        if (existingRaw.RowIndex == null)
-                        {
-                            unindexedCachedPages ??= new List<RawPageBuffer>();
-                            unindexedCachedPages.Add(existingRaw);
-                        }
-                        continue;
+                        unindexedCachedPages ??= new List<RawPageBuffer>();
+                        unindexedCachedPages.Add(existingRaw);
                     }
-
-                    missingSet ??= new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-                    missingSet.Add(pageFileName);
+                    continue;
                 }
+
+                missingSet ??= new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                missingSet.Add(pageFileName);
             }
 
             if (useRawByteCache)
@@ -267,8 +264,20 @@ namespace Xod.Services
             if (string.IsNullOrEmpty(pageFileName) || string.IsNullOrEmpty(rowCode))
                 return null;
 
+            string normalizedName = NormalizeName(pageFileName);
+            if (cachedFiles.TryGetValue(normalizedName, out var cachedHit))
+            {
+                cachedHit.Touch();
+                return cachedHit.File.GetRowByCode(rowCode);
+            }
+
+            if (string.IsNullOrEmpty(Password) && storageSerializer.Format == StorageFormat.Xml &&
+                cachedRawPages.TryGetValue(normalizedName, out var rawHit) && rawHit?.Bytes != null)
+            {
+                return rawHit.TryFindRow(rowCode, out int startIdx, out int rowLen) ? ParseRow(rawHit, startIdx, rowLen, rowCode) : null;
+            }
+
             PageLookupKind kind;
-            string normalizedName;
             RawPageBuffer rawPage;
             lock (syncLock)
             {
@@ -311,6 +320,9 @@ namespace Xod.Services
         {
             if (!string.IsNullOrEmpty(Password) || storageSerializer.Format != StorageFormat.Xml)
                 return null;
+            string normalizedName = NormalizeName(pageFileName);
+            if (cachedRawPages.TryGetValue(normalizedName, out var rawHit) && rawHit?.Bytes != null)
+                return rawHit;
             lock (syncLock)
             {
                 return GetOrLoadRawPageUnlocked(pageFileName, out _);
@@ -338,10 +350,13 @@ namespace Xod.Services
                 return false;
             }
 
-            RawPageBuffer rawPage;
-            lock (syncLock)
+            string normalizedName = NormalizeName(pageFileName);
+            if (!cachedRawPages.TryGetValue(normalizedName, out RawPageBuffer rawPage) || rawPage?.Bytes == null)
             {
-                rawPage = GetOrLoadRawPageUnlocked(pageFileName, out _);
+                lock (syncLock)
+                {
+                    rawPage = GetOrLoadRawPageUnlocked(pageFileName, out _);
+                }
             }
 
             if (rawPage == null)
@@ -362,14 +377,11 @@ namespace Xod.Services
             if (string.IsNullOrEmpty(pageFileName))
                 return null;
 
-            string normalizedName = Path.GetFileName(pageFileName);
-            lock (syncLock)
+            string normalizedName = NormalizeName(pageFileName);
+            if (cachedFiles.TryGetValue(normalizedName, out var cached))
             {
-                if (cachedFiles.TryGetValue(normalizedName, out var cached))
-                {
-                    cached.LastCheckout = DateTime.UtcNow;
-                    return cached.File.Rows().LastOrDefault();
-                }
+                cached.Touch();
+                return cached.File.Rows().LastOrDefault();
             }
 
             // The last row by the page's row map. It was the last "<Row code=" in the page's bytes, or in the last
@@ -392,11 +404,8 @@ namespace Xod.Services
             if (string.IsNullOrEmpty(pageFileName) || meta == null || !meta.IsPureScalarStandalone)
                 return false;
 
-            lock (syncLock)
-            {
-                if (cachedFiles.ContainsKey(Path.GetFileName(pageFileName)))
-                    return false;
-            }
+            if (cachedFiles.ContainsKey(NormalizeName(pageFileName)))
+                return false;
 
             RawPageBuffer rawPage = RawPageForRead(pageFileName);
             if (rawPage == null)
@@ -417,10 +426,13 @@ namespace Xod.Services
             if (!string.IsNullOrEmpty(Password) || storageSerializer.Format != StorageFormat.Xml)
                 return false;
 
-            RawPageBuffer rawPage;
-            lock (syncLock)
+            string normalizedName = NormalizeName(pageFileName);
+            if (!cachedRawPages.TryGetValue(normalizedName, out RawPageBuffer rawPage) || rawPage?.Bytes == null)
             {
-                rawPage = GetOrLoadRawPageUnlocked(pageFileName, out _);
+                lock (syncLock)
+                {
+                    rawPage = GetOrLoadRawPageUnlocked(pageFileName, out _);
+                }
             }
 
             if (rawPage == null)

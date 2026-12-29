@@ -44,8 +44,23 @@ namespace Xod.Services
         /// </summary>
         internal bool PageHoldsRow(string pageFileName, string rowCode, bool forNewCode = false)
         {
+            if (string.IsNullOrEmpty(pageFileName) || string.IsNullOrEmpty(rowCode))
+                return false;
+
+            string normalizedName = NormalizeName(pageFileName);
+            if (cachedFiles.TryGetValue(normalizedName, out var cachedHit))
+            {
+                cachedHit.Touch();
+                return cachedHit.File.GetRowByCode(rowCode) != null;
+            }
+
+            if (string.IsNullOrEmpty(Password) && storageSerializer.Format == StorageFormat.Xml &&
+                cachedRawPages.TryGetValue(normalizedName, out var rawHit) && rawHit?.Bytes != null)
+            {
+                return forNewCode ? rawHit.HoldsCode(rowCode) : rawHit.TryFindRow(rowCode, out _, out _);
+            }
+
             PageLookupKind kind;
-            string normalizedName;
             RawPageBuffer rawPage;
             lock (syncLock)
             {

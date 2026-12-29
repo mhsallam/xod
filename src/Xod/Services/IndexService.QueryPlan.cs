@@ -26,21 +26,16 @@ namespace Xod.Services
                     return true;
                 }
                 string key = prop.CachedIndexKey ??= GetIndexKey(entityType, prop.PropertyName);
-                lock (syncLock)
+                if (!IsBlockUnhydratedInBounds(key, normTarget))
                 {
-                    EnsurePropertyHydratedIfInBoundsUnlocked(key, normTarget);
-                    if (propertyIndexes.TryGetValue(key, out var tree) && tree.TryGetValue(normTarget, out var bucket))
+                    candidateCodes = LookupBucketUnlocked(key, normTarget);
+                }
+                else
+                {
+                    lock (syncLock)
                     {
-                        if (bucket is string singleCode)
-                            candidateCodes = new[] { singleCode };
-                        else if (bucket is HashSet<string> codeSet)
-                            candidateCodes = codeSet;
-                        else
-                            candidateCodes = Array.Empty<string>();
-                    }
-                    else
-                    {
-                        candidateCodes = Array.Empty<string>();
+                        EnsurePropertyHydratedIfInBoundsUnlocked(key, normTarget);
+                        candidateCodes = LookupBucketUnlocked(key, normTarget);
                     }
                 }
                 isFullyCovered = true;
@@ -117,7 +112,17 @@ namespace Xod.Services
         private HashSet<string> QueryIndexRange(Type entityType, PropertyInfoItem prop, ExpressionType op, string normTarget)
         {
             var result = new HashSet<string>(StringComparer.Ordinal);
-            string key = GetIndexKey(entityType, prop.PropertyName);
+            string key = prop.CachedIndexKey ??= GetIndexKey(entityType, prop.PropertyName);
+
+            bool needsHydration = op == ExpressionType.Equal
+                ? IsBlockUnhydratedInBounds(key, normTarget)
+                : IsBlockUnhydrated(key);
+
+            if (!needsHydration)
+            {
+                ScanIndexRangeUnlocked(key, op, normTarget, result);
+                return result;
+            }
 
             lock (syncLock)
             {
@@ -126,33 +131,38 @@ namespace Xod.Services
                 else
                     EnsurePropertyHydratedUnlocked(key);
 
-                if (!propertyIndexes.TryGetValue(key, out var tree))
-                    return result; // Hydrated index is empty -> 0 matching records
-
-                if (op == ExpressionType.Equal)
-                {
-                    if (tree.TryGetValue(normTarget, out var exact))
-                        UnionBucketWithResult(result, exact);
-                    return result;
-                }
-
-                // Keys of an ordered kind sort the way C# compares the values (IndexKeys).
-                foreach (var kvp in tree)
-                {
-                    int c = string.CompareOrdinal(kvp.Key, normTarget);
-                    bool match = op switch
-                    {
-                        ExpressionType.GreaterThan => c > 0,
-                        ExpressionType.GreaterThanOrEqual => c >= 0,
-                        ExpressionType.LessThan => c < 0,
-                        _ => c <= 0, // LessThanOrEqual, the one op left (TryResolveComparison)
-                    };
-                    if (match)
-                        UnionBucketWithResult(result, kvp.Value);
-                }
+                ScanIndexRangeUnlocked(key, op, normTarget, result);
             }
 
             return result;
+        }
+
+        private void ScanIndexRangeUnlocked(string key, ExpressionType op, string normTarget, HashSet<string> result)
+        {
+            if (!propertyIndexes.TryGetValue(key, out var tree))
+                return; // Hydrated index is empty -> 0 matching records
+
+            if (op == ExpressionType.Equal)
+            {
+                if (tree.TryGetValue(normTarget, out var exact))
+                    UnionBucketWithResult(result, exact);
+                return;
+            }
+
+            // Keys of an ordered kind sort the way C# compares the values (IndexKeys).
+            foreach (var kvp in tree)
+            {
+                int c = string.CompareOrdinal(kvp.Key, normTarget);
+                bool match = op switch
+                {
+                    ExpressionType.GreaterThan => c > 0,
+                    ExpressionType.GreaterThanOrEqual => c >= 0,
+                    ExpressionType.LessThan => c < 0,
+                    _ => c <= 0, // LessThanOrEqual, the one op left (TryResolveComparison)
+                };
+                if (match)
+                    UnionBucketWithResult(result, kvp.Value);
+            }
         }
 
         private static void UnionBucketWithResult(HashSet<string> result, object bucket)

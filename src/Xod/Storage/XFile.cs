@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Threading;
 using System.Xml.Linq;
 
 namespace Xod
@@ -9,7 +10,9 @@ namespace Xod
     {
         private readonly object rowMapLock = new object();
         private XDocument document;
-        private Dictionary<string, XElement> rowMap;
+        // Volatile so steady-state GetRowByCode reads the published map without acquiring rowMapLock.
+        // Mutations (AddRow, RemoveRow, ForgetRowMap, ReplaceDocument) run under the engine-wide write lock.
+        private volatile Dictionary<string, XElement> rowMap;
 
         public XDocument Document => document;
         public string Path { get; private set; }
@@ -42,20 +45,21 @@ namespace Xod
 
         public void EnsureRowMapBuilt()
         {
-            if (document?.Root == null)
+            if (rowMap != null || document?.Root == null)
                 return;
 
             lock (rowMapLock)
             {
                 if (rowMap == null)
                 {
-                    rowMap = new Dictionary<string, XElement>(256, StringComparer.Ordinal);
+                    var built = new Dictionary<string, XElement>(256, StringComparer.Ordinal);
                     foreach (var r in Rows())
                     {
                         string code = r.Attribute("code")?.Value;
                         if (!string.IsNullOrEmpty(code))
-                            rowMap[code] = r;
+                            built[code] = r;
                     }
+                    rowMap = built;
                 }
             }
         }
@@ -65,21 +69,14 @@ namespace Xod
             if (string.IsNullOrEmpty(rowCode) || document?.Root == null)
                 return null;
 
-            lock (rowMapLock)
+            var map = rowMap;
+            if (map == null)
             {
-                if (rowMap == null)
-                {
-                    rowMap = new Dictionary<string, XElement>(256, StringComparer.Ordinal);
-                    foreach (var r in Rows())
-                    {
-                        string code = r.Attribute("code")?.Value;
-                        if (!string.IsNullOrEmpty(code))
-                            rowMap[code] = r;
-                    }
-                }
-
-                return rowMap.TryGetValue(rowCode, out var found) ? found : null;
+                EnsureRowMapBuilt();
+                map = rowMap;
             }
+
+            return map != null && map.TryGetValue(rowCode, out var found) ? found : null;
         }
 
         public void AddRow(string rowCode, XElement rowElement)

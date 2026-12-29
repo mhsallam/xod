@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
@@ -36,8 +37,16 @@ namespace Xod.Services
         private static readonly byte[] EmptyXmlPageBytes = System.Text.Encoding.UTF8.GetBytes("<?xml version=\"1.0\" encoding=\"utf-8\"?><TablePage Full=\"False\"><Rows dataType=\"Xod.PageRow\" collType=\"generic\" refType=\"complex\"></Rows></TablePage>");
         private static readonly byte[] XmlPageTrailerBytes = System.Text.Encoding.UTF8.GetBytes("</Rows></TablePage>");
 
+        private static readonly char[] PathSeparators = { '\\', '/' };
+
+        private static string NormalizeName(string fileName) =>
+            fileName.IndexOfAny(PathSeparators) < 0 ? fileName : Path.GetFileName(fileName);
+
         private readonly object syncLock = new object();
-        private readonly Dictionary<string, FileCache> cachedFiles = new Dictionary<string, FileCache>(StringComparer.OrdinalIgnoreCase);
+        // ConcurrentDictionary lets steady-state read hits look up cached documents without acquiring syncLock;
+        // misses, evictions, cache clears and mutations still serialize under syncLock (ISS-044, PLAN-056 section 5.3).
+        private readonly ConcurrentDictionary<string, FileCache> cachedFiles =
+            new ConcurrentDictionary<string, FileCache>(StringComparer.OrdinalIgnoreCase);
         private readonly RawPageCache cachedRawPages = new RawPageCache();
 
         private readonly string path;

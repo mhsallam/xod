@@ -619,7 +619,7 @@ namespace Xod.Tests
             db.Insert(new TrustParent { Id = 1, Code = "x", Kids = new List<TrustKid>() });
             db.Flush();
 
-            var engineLock = (ReaderWriterLockSlim)db.Engine.GetType().GetField("rwLock", BindingFlags.NonPublic | BindingFlags.Instance)!.GetValue(db.Engine)!;
+            var engineLock = (Xod.Infra.ScalableReadWriteLock)db.Engine.GetType().GetField("rwLock", BindingFlags.NonPublic | BindingFlags.Instance)!.GetValue(db.Engine)!;
             Exception writerFailure = null;
             Task writer = null;
             db.QueryDelegate<TrustParent>(p =>

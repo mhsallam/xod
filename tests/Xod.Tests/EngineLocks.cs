@@ -24,6 +24,8 @@ namespace Xod.Tests
                 object value = field.GetValue(engine);
                 if (value is ReaderWriterLockSlim one)
                     waiting += one.WaitingWriteCount;
+                else if (value is Xod.Infra.ScalableReadWriteLock scalable)
+                    waiting += scalable.WaitingWriteCount;
                 else if (value is ConcurrentDictionary<string, ReaderWriterLockSlim> many)
                     waiting += many.Values.Sum(l => l.WaitingWriteCount);
             }

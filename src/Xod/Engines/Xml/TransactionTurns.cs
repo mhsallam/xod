@@ -1,5 +1,7 @@
 using System;
 using System.Collections.Generic;
+using System.Numerics;
+using System.Runtime.InteropServices;
 using System.Threading;
 
 namespace Xod.Engines.Xml
@@ -13,21 +15,40 @@ namespace Xod.Engines.Xml
     /// a stream of operations nor a stream of transactions keeps the other out. Operations don't wait for each other
     /// here (the engine's locks order them).
     /// <para>
-    /// A monitor and counts, not a ReaderWriterLockSlim: a transaction may end on another thread than the one it began
-    /// on (after an await), which a thread-affine lock refuses. Every wait has a deadline (TransactionTimeoutMs), and the
-    /// context's close ends every wait.
+    /// A monitor and striped counts, not a ReaderWriterLockSlim: a transaction may end on another thread than the one it
+    /// began on (after an await), which a thread-affine lock refuses, and concurrent reads count into cache-line-padded
+    /// per-thread slots without taking the monitor when no transaction is open or waiting (ISS-044, PLAN-056). Every
+    /// wait has a deadline (TransactionTimeoutMs), and the context's close ends every wait.
     /// </para>
     /// </summary>
     internal sealed class TransactionTurns
     {
+        [StructLayout(LayoutKind.Explicit, Size = 128)]
+        private struct PaddedCounter
+        {
+            [FieldOffset(0)]
+            public int Count;
+        }
+
         private readonly object gate = new object();
+        private readonly PaddedCounter[] operationSlots;
+        private readonly int slotMask;
         private bool transactionOpen;
         private bool closed;
-        private int operations;
+        // True whenever a transaction is open or waiting (and the context is not closed).
+        // Operations bypass gate completely when false, using Dekker ordering against operationSlots.
+        private int slowPath;
         private long nextTicket;
         // The tickets of the transactions and the operations waiting, the earliest first.
         private readonly SortedSet<long> transactionsWaiting = new SortedSet<long>();
         private readonly SortedSet<long> operationsWaiting = new SortedSet<long>();
+
+        internal TransactionTurns()
+        {
+            int size = Math.Clamp((int)BitOperations.RoundUpToPowerOf2((uint)Math.Max(Environment.ProcessorCount * 2, 16)), 16, 64);
+            operationSlots = new PaddedCounter[size];
+            slotMask = size - 1;
+        }
 
         /// <summary>Waits until no transaction is open, no operation of another flow is under way, and nothing that came
         /// before it waits, then opens one. False if <paramref name="timeoutMs"/> passed first.</summary>
@@ -38,9 +59,11 @@ namespace Xod.Engines.Xml
             {
                 long ticket = nextTicket++;
                 transactionsWaiting.Add(ticket);
+                if (!closed)
+                    Interlocked.Exchange(ref slowPath, 1); // full fence before scanning operationSlots
                 try
                 {
-                    while (!closed && (transactionOpen || operations > 0 || Before(operationsWaiting, ticket) || Before(transactionsWaiting, ticket)))
+                    while (!closed && (transactionOpen || SumOperations() > 0 || Before(operationsWaiting, ticket) || Before(transactionsWaiting, ticket)))
                     {
                         // Under the gate: a test's hook may only take note here, never wait.
                         Xod.Services.FaultInjection.Step("transaction-waits");
@@ -53,6 +76,7 @@ namespace Xod.Engines.Xml
                 finally
                 {
                     transactionsWaiting.Remove(ticket);
+                    UpdateSlowPathUnlocked();
                     // What waited behind this transaction goes on if it stopped waiting.
                     Monitor.PulseAll(gate);
                 }
@@ -64,6 +88,7 @@ namespace Xod.Engines.Xml
             lock (gate)
             {
                 transactionOpen = false;
+                UpdateSlowPathUnlocked();
                 Monitor.PulseAll(gate);
             }
         }
@@ -72,14 +97,31 @@ namespace Xod.Engines.Xml
         /// way. False if <paramref name="timeoutMs"/> passed first (0: don't wait).</summary>
         internal bool TryBeginOperation(int timeoutMs)
         {
+            int idx = Environment.CurrentManagedThreadId & slotMask;
+            bool undidFastPath = false;
+            if (Volatile.Read(ref slowPath) == 0)
+            {
+                // Full memory fence: slot increment is globally visible before re-checking slowPath.
+                Interlocked.Increment(ref operationSlots[idx].Count);
+                if (Volatile.Read(ref slowPath) == 0)
+                    return true;
+
+                // A transaction arrived concurrently: back off and fall through to gate.
+                Interlocked.Decrement(ref operationSlots[idx].Count);
+                undidFastPath = true;
+            }
+
             long deadline = Environment.TickCount64 + timeoutMs;
             lock (gate)
             {
+                if (undidFastPath && SumOperations() == 0)
+                    Monitor.PulseAll(gate);
+
                 // Nothing open or waiting to order it against (operations don't wait for each other): it goes on, with no
-                // ticket to keep. Every read and write comes here, so the common case stays cheap.
+                // ticket to keep.
                 if (closed || (!transactionOpen && transactionsWaiting.Count == 0))
                 {
-                    operations++;
+                    Interlocked.Increment(ref operationSlots[idx].Count);
                     return true;
                 }
 
@@ -94,7 +136,7 @@ namespace Xod.Engines.Xml
                         if (!WaitUntil(deadline))
                             return false;
                     }
-                    operations++;
+                    Interlocked.Increment(ref operationSlots[idx].Count);
                     return true;
                 }
                 finally
@@ -107,10 +149,16 @@ namespace Xod.Engines.Xml
 
         internal void EndOperation()
         {
-            lock (gate)
+            int idx = Environment.CurrentManagedThreadId & slotMask;
+            // Full memory fence: slot decrement is globally visible before checking slowPath.
+            Interlocked.Decrement(ref operationSlots[idx].Count);
+            if (Volatile.Read(ref slowPath) != 0)
             {
-                if (--operations == 0)
-                    Monitor.PulseAll(gate);
+                lock (gate)
+                {
+                    if (SumOperations() == 0)
+                        Monitor.PulseAll(gate);
+                }
             }
         }
 
@@ -122,6 +170,7 @@ namespace Xod.Engines.Xml
             lock (gate)
             {
                 closed = true;
+                Volatile.Write(ref slowPath, 0);
                 Monitor.PulseAll(gate);
             }
         }
@@ -136,6 +185,21 @@ namespace Xod.Engines.Xml
         internal int OperationsWaiting
         {
             get { lock (gate) return operationsWaiting.Count; }
+        }
+
+        private void UpdateSlowPathUnlocked()
+        {
+            int want = !closed && (transactionOpen || transactionsWaiting.Count > 0) ? 1 : 0;
+            Volatile.Write(ref slowPath, want);
+        }
+
+        private int SumOperations()
+        {
+            int sum = 0;
+            var slots = operationSlots;
+            for (int i = 0; i < slots.Length; i++)
+                sum += Volatile.Read(ref slots[i].Count);
+            return sum;
         }
 
         // Something in the queue came before this ticket.

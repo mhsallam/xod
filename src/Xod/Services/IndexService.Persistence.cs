@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Text;
+using System.Threading;
 using System.Xml.Linq;
 using Xod.Helpers;
 
@@ -208,6 +209,7 @@ namespace Xod.Services
                                         };
                                         source.Position += blockByteLen;
                                         unhydratedBlocks[indexKey] = block;
+                                        Volatile.Write(ref unhydratedBlockCount, unhydratedBlocks.Count);
                                     }
                                 }
                             }
@@ -285,11 +287,12 @@ namespace Xod.Services
                             if (lastFlushEnd != source.Length)
                                 return false;
 
-                            hydratedTypes.Add(type.FullName);
-
                             // Only a plain file can be appended to; an encrypted index is always rewritten.
                             if (blockFilePath != null)
                                 LogFor(type).Loaded(snapshotEnd, source.Length - snapshotEnd);
+                            // Publish every tree, unhydrated block and log state before marking the type hydrated.
+                            Interlocked.MemoryBarrier();
+                            hydratedTypes.TryAdd(type.FullName, 0);
                             loaded = true;
                         }
                     }
@@ -368,7 +371,8 @@ namespace Xod.Services
                     propertyIndexes[indexKey] = tree;
                 }
 
-                hydratedTypes.Add(type.FullName);
+                Interlocked.MemoryBarrier();
+                hydratedTypes.TryAdd(type.FullName, 0);
             }
 
             return true;
@@ -470,7 +474,6 @@ namespace Xod.Services
                 HydrateUnreadFromPagesUnlocked(block.Type);
                 return;
             }
-            unhydratedBlocks.Remove(indexKey); // only once read: a failed read must not leave an empty tree
             if (deltaTree != null && deltaTree.Count > 0)
             {
                 foreach (var kvp in deltaTree)
@@ -484,7 +487,12 @@ namespace Xod.Services
                     }
                 }
             }
+            // Publish the complete hydrated tree before clearing its unhydrated marker so lock-free readers
+            // observing the marker gone are guaranteed to read the hydrated dictionary.
             propertyIndexes[indexKey] = hydrated;
+            Interlocked.MemoryBarrier();
+            unhydratedBlocks.TryRemove(indexKey, out _);
+            Volatile.Write(ref unhydratedBlockCount, unhydratedBlocks.Count);
         }
 
         private void EnsurePropertyHydratedIfInBoundsUnlocked(string indexKey, string normVal)
@@ -502,7 +510,7 @@ namespace Xod.Services
 
         private void EnsureAllPropertiesHydratedUnlocked(Type type)
         {
-            if (type == null || unhydratedBlocks.Count == 0)
+            if (type == null || Volatile.Read(ref unhydratedBlockCount) == 0)
                 return;
 
             string prefix = type.FullName + "::";
@@ -546,10 +554,8 @@ namespace Xod.Services
                 return;
             }
 
-            // Only once every block is read: a failed read must not leave empty trees behind.
-            for (int i = 0; i < keysToHydrate.Count; i++)
-                unhydratedBlocks.Remove(keysToHydrate[i]);
-
+            // Publish every hydrated tree before removing its unhydrated marker so lock-free readers
+            // never observe a missing marker with the older delta-only dictionary.
             for (int i = 0; i < keysToHydrate.Count; i++)
             {
                 string k = keysToHydrate[i];
@@ -569,6 +575,11 @@ namespace Xod.Services
                 }
                 propertyIndexes[k] = hydrated;
             }
+
+            Interlocked.MemoryBarrier();
+            for (int i = 0; i < keysToHydrate.Count; i++)
+                unhydratedBlocks.TryRemove(keysToHydrate[i], out _);
+            Volatile.Write(ref unhydratedBlockCount, unhydratedBlocks.Count);
         }
 
         private void EnsureReverseIndexBuilt(Type type)
@@ -888,6 +899,7 @@ namespace Xod.Services
             });
 
             // Only once the walk is done: one that fails leaves the blocks unread, as they were.
+            // Publish the completed trees before removing their unhydrated markers.
             foreach (var (key, tree) in trees)
             {
                 if (propertyIndexes.TryGetValue(key, out var added))
@@ -903,9 +915,13 @@ namespace Xod.Services
                         }
                     }
                 }
-                unhydratedBlocks.Remove(key);
                 propertyIndexes[key] = tree;
             }
+
+            Interlocked.MemoryBarrier();
+            foreach (var key in trees.Keys)
+                unhydratedBlocks.TryRemove(key, out _);
+            Volatile.Write(ref unhydratedBlockCount, unhydratedBlocks.Count);
         }
 
         /// <summary>

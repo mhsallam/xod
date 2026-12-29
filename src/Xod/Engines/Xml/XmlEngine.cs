@@ -13,7 +13,7 @@ namespace Xod.Engines.Xml
 {
     public partial class XmlEngine : IXodEngine
     {
-        private readonly ReaderWriterLockSlim rwLock = new ReaderWriterLockSlim(LockRecursionPolicy.SupportsRecursion);
+        private readonly ScalableReadWriteLock rwLock = new ScalableReadWriteLock();
 
         // How deep the thread holding rwLock's write lock is in WriteStatement's engine-wide write (a trigger's
         // write nests one deeper). Only that thread changes or reads it while it is above 0: every other thread that
@@ -273,9 +273,39 @@ namespace Xod.Engines.Xml
             // Before the lock: this loads the type, which may refuse it (its attributes).
             if (type != null && type != typeof(object))
                 propertyService.GetMetadata(type);
-            EnterWithTurn(EnterRead, ExitRead);
+            EnterReadWithTurn();
             // Last, and it can't throw: ExitReadOperation ends it (ISS-138).
             itemsCacheService.BeginRead();
+        }
+
+        // Fast non-allocating equivalent of EnterWithTurn(EnterRead, ExitRead) for the hot read path.
+        private void EnterReadWithTurn()
+        {
+            while (true)
+            {
+                TakeTurn();
+                try
+                {
+                    EnterRead();
+                }
+                catch
+                {
+                    GiveTurn();
+                    throw;
+                }
+                if (TurnHolds())
+                    return;
+                bool counted = turnTransaction.Value == null;
+                try
+                {
+                    ExitRead();
+                }
+                finally
+                {
+                    GiveTurn();
+                }
+                ThrowIfCounted(counted);
+            }
         }
 
         // The engine-wide read lock (refused once closed, ISS-103).

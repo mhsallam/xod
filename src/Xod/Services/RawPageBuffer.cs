@@ -25,8 +25,9 @@ namespace Xod.Services
         /// Row code to (offset, length), for every row of the page, or null. A reader builds it whole from the bytes
         /// (EnsureRowIndex); a writer keeps it current only through the Row* methods below, which never leave it
         /// holding part of the page's rows: a reader that doesn't find a row in the map looks no further.
+        /// Volatile so a lock-free reader always observes the fully populated dictionary.
         /// </summary>
-        public Dictionary<string, (int Offset, int Length)> RowIndex;
+        public volatile Dictionary<string, (int Offset, int Length)> RowIndex;
 
         public ReadOnlySpan<byte> Span => Bytes.AsSpan(0, Length);
 
@@ -157,9 +158,9 @@ namespace Xod.Services
                 map[rowCode] = (start, length);
             }
 
-            RowIndex = map;
             if (RowCount < 0)
                 RowCount = map.Count;
+            RowIndex = map;
         }
 
         // The row map, built here when no reader has yet.

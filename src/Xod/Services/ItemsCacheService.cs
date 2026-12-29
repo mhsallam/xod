@@ -27,10 +27,11 @@ namespace Xod.Services
     {
         private const int CACHE_SIZE = 1024;
 
-        // Per thread: how deep in reads it is, and what its outermost read shares (null: nothing kept).
+        // Per thread: how deep in reads it is, whether this read still shares referenced objects, and the lazy map.
         private sealed class ReadScope
         {
             public int Depth;
+            public bool Active;
             public Dictionary<(Type Type, string Code), ItemCache> Items;
             public Queue<(Type Type, string Code)> Order;
         }
@@ -40,14 +41,16 @@ namespace Xod.Services
         // past it but a depth per thread, and the ThreadLocal's finalizer frees its slots.
         private readonly ThreadLocal<ReadScope> scopes = new ThreadLocal<ReadScope>(() => new ReadScope());
 
-        /// <summary>A read starts on this thread: the outermost one starts sharing afresh.</summary>
+        /// <summary>A read starts on this thread: the outermost one starts sharing afresh (map allocated lazily on first
+        /// referenced row, so standalone reads allocate nothing here).</summary>
         internal void BeginRead()
         {
             var scope = scopes.Value;
             if (scope.Depth++ == 0)
             {
-                scope.Items = new Dictionary<(Type Type, string Code), ItemCache>();
-                scope.Order = new Queue<(Type Type, string Code)>();
+                scope.Active = true;
+                scope.Items = null;
+                scope.Order = null;
             }
         }
 
@@ -57,6 +60,7 @@ namespace Xod.Services
             var scope = scopes.Value;
             if (--scope.Depth == 0)
             {
+                scope.Active = false;
                 scope.Items = null;
                 scope.Order = null;
             }
@@ -67,6 +71,7 @@ namespace Xod.Services
         internal void WriteStarted()
         {
             var scope = scopes.Value;
+            scope.Active = false;
             scope.Items = null;
             scope.Order = null;
         }
@@ -97,9 +102,16 @@ namespace Xod.Services
                 return;
 
             var scope = scopes.Value;
+            if (!scope.Active)
+                return;
+
             var items = scope.Items;
             if (items == null)
-                return;
+            {
+                items = new Dictionary<(Type Type, string Code), ItemCache>();
+                scope.Items = items;
+                scope.Order = new Queue<(Type Type, string Code)>();
+            }
 
             var key = (cacheItem.Type, cacheItem.Code);
             if (items.ContainsKey(key))

@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Threading;
 
 namespace Xod
 {
@@ -19,11 +20,27 @@ namespace Xod
 
     internal class FileCache
     {
+        private long lastTouchTick = Environment.TickCount64;
+
         public string FileName { get; set; }
         public XFile File { get; set; }
         public DateTime LastCheckout { get; set; }
         public FileCacheStatus Status { get; set; }
         public long CostBytes { get; set; }
+
+        /// <summary>
+        /// Throttled LRU access update (1 s granularity) so concurrent readers hitting the same hot page
+        /// do not bounce this cache line across cores on every read (ISS-044).
+        /// </summary>
+        internal void Touch()
+        {
+            long now = Environment.TickCount64;
+            if (now - Volatile.Read(ref lastTouchTick) >= 1000)
+            {
+                Volatile.Write(ref lastTouchTick, now);
+                LastCheckout = DateTime.UtcNow;
+            }
+        }
     }
 
     internal enum FileCacheStatus

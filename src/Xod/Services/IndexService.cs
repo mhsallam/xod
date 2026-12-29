@@ -1,7 +1,9 @@
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Linq;
 using System.Text;
+using System.Threading;
 using System.Xml.Linq;
 using Xod.Helpers;
 
@@ -261,13 +263,18 @@ namespace Xod.Services
         private readonly IOService ioService;
         private readonly object syncLock = new object();
 
-        // Key: "TypeFullName::PropertyName" -> NormalizedValueString -> either string (single code) or HashSet<string> (multiple codes)
-        private readonly Dictionary<string, Dictionary<string, object>> propertyIndexes =
+        // Key: "TypeFullName::PropertyName" -> NormalizedValueString -> either string (single code) or HashSet<string> (multiple codes).
+        // ConcurrentDictionary lets steady-state readers look up published per-property trees without acquiring syncLock,
+        // while cold loads, block hydrations and writes still serialize mutations under syncLock / engine write exclusion (ISS-044).
+        private readonly ConcurrentDictionary<string, Dictionary<string, object>> propertyIndexes =
             new(StringComparer.Ordinal);
 
-        // Key: "TypeFullName::PropertyName" -> unhydrated binary block from .xidx
-        private readonly Dictionary<string, UnhydratedIndexBlock> unhydratedBlocks =
+        // Key: "TypeFullName::PropertyName" -> unhydrated binary block from .xidx.
+        // A property's hydrated tree is always published to propertyIndexes before its entry is removed here (with a
+        // full memory barrier in between), so a reader observing absence here is guaranteed to see the complete tree.
+        private readonly ConcurrentDictionary<string, UnhydratedIndexBlock> unhydratedBlocks =
             new(StringComparer.Ordinal);
+        private int unhydratedBlockCount;
 
         // Reverse lookup: "pageCode.rowCode" -> List of (IndexKey, NormalizedValueString) for O(1) removal on Update/Delete
         private readonly Dictionary<string, List<(string IndexKey, string NormVal)>> codeToIndexEntries =
@@ -276,8 +283,8 @@ namespace Xod.Services
         // Set of types whose reverse index (codeToIndexEntries) has been populated
         private readonly HashSet<string> reverseHydratedTypes = new(StringComparer.Ordinal);
 
-        // Set of types whose index has been hydrated from disk
-        private readonly HashSet<string> hydratedTypes = new(StringComparer.Ordinal);
+        // Set of types whose index has been hydrated from disk (published only once whole, read lock-free).
+        private readonly ConcurrentDictionary<string, byte> hydratedTypes = new(StringComparer.Ordinal);
 
         // Set of types whose in-memory index has unpersisted changes
         private readonly HashSet<Type> dirtyTypes = new();
@@ -509,9 +516,12 @@ namespace Xod.Services
         /// </summary>
         private bool HoldsWholeIndex(Type type)
         {
+            if (hydratedTypes.ContainsKey(type.FullName))
+                return true;
+
             lock (syncLock)
             {
-                if (hydratedTypes.Contains(type.FullName))
+                if (hydratedTypes.ContainsKey(type.FullName))
                     return true;
                 if (LogFor(type).Abandoned)
                     return false;
@@ -614,14 +624,15 @@ namespace Xod.Services
             // A change being applied would go on writing to the log and the trees dropped here (ISS-112).
             if (applyingChange > 0)
                 throw new InvalidOperationException("The index of " + type.FullName + " would be dropped in the middle of a change to it.");
+            hydratedTypes.TryRemove(type.FullName, out _);
             string prefix = type.FullName + "::";
             var keys = propertyIndexes.Keys.Where(k => k.StartsWith(prefix, StringComparison.Ordinal)).ToList();
             foreach (var k in keys)
-                propertyIndexes.Remove(k);
+                propertyIndexes.TryRemove(k, out _);
             var unhydKeys = unhydratedBlocks.Keys.Where(k => k.StartsWith(prefix, StringComparison.Ordinal)).ToList();
             foreach (var k in unhydKeys)
-                unhydratedBlocks.Remove(k);
-            hydratedTypes.Remove(type.FullName);
+                unhydratedBlocks.TryRemove(k, out _);
+            Volatile.Write(ref unhydratedBlockCount, unhydratedBlocks.Count);
             reverseHydratedTypes.Remove(type.FullName);
             // The reverse map's entries of the type go too (ISS-111): kept, a later build added them again beside the
             // stale ones.
@@ -638,18 +649,43 @@ namespace Xod.Services
 
         internal bool IsTypeHydrated(Type type)
         {
-            lock (syncLock)
-            {
-                return hydratedTypes.Contains(type.FullName);
-            }
+            return type != null && hydratedTypes.ContainsKey(type.FullName);
         }
 
         internal void MarkTypeHydrated(Type type)
         {
+            if (type == null) return;
             lock (syncLock)
             {
-                hydratedTypes.Add(type.FullName);
+                Interlocked.MemoryBarrier();
+                hydratedTypes.TryAdd(type.FullName, 0);
             }
+        }
+
+        private bool IsBlockUnhydrated(string key) =>
+            Volatile.Read(ref unhydratedBlockCount) != 0 && unhydratedBlocks.ContainsKey(key);
+
+        private bool IsBlockUnhydratedInBounds(string key, string normTarget)
+        {
+            if (Volatile.Read(ref unhydratedBlockCount) == 0)
+                return false;
+            if (!unhydratedBlocks.TryGetValue(key, out var block))
+                return false;
+            return block.EntryCount > 0 &&
+                string.CompareOrdinal(normTarget, block.MinKey) >= 0 &&
+                string.CompareOrdinal(normTarget, block.MaxKey) <= 0;
+        }
+
+        private IReadOnlyCollection<string> LookupBucketUnlocked(string key, string normTarget)
+        {
+            if (propertyIndexes.TryGetValue(key, out var tree) && tree.TryGetValue(normTarget, out var bucket))
+            {
+                if (bucket is string singleCode)
+                    return new[] { singleCode };
+                if (bucket is HashSet<string> codeSet)
+                    return codeSet;
+            }
+            return Array.Empty<string>();
         }
 
         // The keys live in the index only. 2.0 also wrote each page's first and last key into the table file
@@ -1016,10 +1052,11 @@ namespace Xod.Services
             {
                 if (applyingChange > 0)
                     throw new InvalidOperationException("The indexes would be dropped in the middle of a change to one of them.");
+                hydratedTypes.Clear();
                 propertyIndexes.Clear();
                 unhydratedBlocks.Clear();
+                Volatile.Write(ref unhydratedBlockCount, 0);
                 codeToIndexEntries.Clear();
-                hydratedTypes.Clear();
                 reverseHydratedTypes.Clear();
                 dirtyTypes.Clear();
                 deltaLogs.Clear();
@@ -1042,26 +1079,33 @@ namespace Xod.Services
 
             string key = prop.CachedIndexKey ??= GetIndexKey(type, prop.PropertyName);
 
+            if (!IsBlockUnhydratedInBounds(key, normVal))
+                return HasConflictUnlocked(key, normVal, existingCodeToIgnore);
+
             lock (syncLock)
             {
                 EnsurePropertyHydratedIfInBoundsUnlocked(key, normVal);
-                if (!propertyIndexes.TryGetValue(key, out var tree) || !tree.TryGetValue(normVal, out var bucket))
-                    return false;
-
-                if (bucket is string singleCode)
-                {
-                    return !string.Equals(singleCode, existingCodeToIgnore, StringComparison.Ordinal);
-                }
-                if (bucket is HashSet<string> codeSet)
-                {
-                    foreach (var c in codeSet)
-                    {
-                        if (!string.Equals(c, existingCodeToIgnore, StringComparison.Ordinal))
-                            return true;
-                    }
-                }
-                return false;
+                return HasConflictUnlocked(key, normVal, existingCodeToIgnore);
             }
+        }
+
+        private bool HasConflictUnlocked(string key, string normVal, string existingCodeToIgnore)
+        {
+            if (!propertyIndexes.TryGetValue(key, out var tree) || !tree.TryGetValue(normVal, out var bucket))
+                return false;
+
+            if (bucket is string singleCode)
+                return !string.Equals(singleCode, existingCodeToIgnore, StringComparison.Ordinal);
+
+            if (bucket is HashSet<string> codeSet)
+            {
+                foreach (var c in codeSet)
+                {
+                    if (!string.Equals(c, existingCodeToIgnore, StringComparison.Ordinal))
+                        return true;
+                }
+            }
+            return false;
         }
 
         internal IReadOnlyCollection<string> LookupExactProperty(Type type, PropertyInfoItem prop, object item)
@@ -1074,19 +1118,14 @@ namespace Xod.Services
                 return Array.Empty<string>();
 
             string key = prop.CachedIndexKey ??= GetIndexKey(type, prop.PropertyName);
+            if (!IsBlockUnhydratedInBounds(key, normVal))
+                return LookupBucketUnlocked(key, normVal);
+
             lock (syncLock)
             {
                 EnsurePropertyHydratedIfInBoundsUnlocked(key, normVal);
-                if (propertyIndexes.TryGetValue(key, out var tree) && tree.TryGetValue(normVal, out var bucket))
-                {
-                    if (bucket is string singleCode)
-                        return new[] { singleCode };
-                    if (bucket is HashSet<string> codeSet)
-                        return codeSet;
-                }
+                return LookupBucketUnlocked(key, normVal);
             }
-
-            return Array.Empty<string>();
         }
 
         /// <summary>
@@ -1103,7 +1142,7 @@ namespace Xod.Services
             string key = GetIndexKey(type, prop.PropertyName);
             lock (syncLock)
             {
-                if (!hydratedTypes.Contains(type.FullName))
+                if (!hydratedTypes.ContainsKey(type.FullName))
                     return false;
 
                 string max = null;
@@ -1136,21 +1175,16 @@ namespace Xod.Services
 
             string normVal = NormalizeIndexValue(prop.PropertyType, value);
             if (normVal == null) return Array.Empty<string>();
-            string key = GetIndexKey(type, propertyName);
+            string key = prop.CachedIndexKey ??= GetIndexKey(type, propertyName);
+
+            if (!IsBlockUnhydratedInBounds(key, normVal))
+                return LookupBucketUnlocked(key, normVal);
 
             lock (syncLock)
             {
                 EnsurePropertyHydratedIfInBoundsUnlocked(key, normVal);
-                if (propertyIndexes.TryGetValue(key, out var tree) && tree.TryGetValue(normVal, out var bucket))
-                {
-                    if (bucket is string singleCode)
-                        return new[] { singleCode };
-                    if (bucket is HashSet<string> codeSet)
-                        return codeSet;
-                }
+                return LookupBucketUnlocked(key, normVal);
             }
-
-            return Array.Empty<string>();
         }
     }
 }
