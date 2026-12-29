@@ -361,16 +361,26 @@ namespace Xod.Services
                 return;
             file.Watched = true;
             // A statement's savepoint in memory notes each change, hints included, as its inverse (PLAN-098): a node's
-            // removal, value or name before it, its addition after. Outside such a statement the lock isn't taken: the
-            // field is set and cleared by the statement's thread, which is the only one that changes a cached document
-            // while it is set (every write statement holds the engine-wide write lock), so a change on another thread
-            // finds it null, and the statement's own changes find it set.
+            // removal, value or name before it, its addition after. In a batch (a transaction included), the mutation
+            // hook (a transaction's before-image capture, BeforeFileMutate) runs in Changing, before the document
+            // mutates and before the savepoint notes the change (ISS-225): a capture that fails (another program holds
+            // the file) leaves the document and the savepoint untouched, and the file out of the batch so a later
+            // attempt tries again. Outside a savepoint and outside a batch the lock isn't taken: both fields are set
+            // and cleared under the engine-wide write lock by the statement's thread.
             file.Document.Changing += (sender, e) =>
             {
-                if (Volatile.Read(ref cacheSavepoint) == null)
+                if (Volatile.Read(ref cacheSavepoint) == null && Volatile.Read(ref batchDepth) == 0)
                     return;
                 lock (syncLock)
                 {
+                    if (!file.HintChanging && batchDepth > 0 && !dirtyBatchFiles.Contains(file))
+                    {
+                        BeforeFileMutate?.Invoke(file.Path);
+                        NoteDocumentChangeUnlocked(file, sender, e, changing: true);
+                        StatementChangesUnlocked();
+                        dirtyBatchFiles.Add(file);
+                        return;
+                    }
                     NoteDocumentChangeUnlocked(file, sender, e, changing: true);
                 }
             };

@@ -1002,5 +1002,73 @@ namespace Xod.Tests
                 Frozen = new[] { KeyValuePair.Create("k", 3) }.ToFrozenDictionary(trIgnoreCase),
             })).Id);
         }
+
+        // ISS-230: subscripting a SQL parameter (?['key'] or @m['key']) must lex '[' as a subscript rather than a
+        // quoted alias, while explicit AS [Alias] and double-quoted / bare aliases keep working.
+        [Theory]
+        [InlineData(SqlSchemaSource.Classes)]
+        [InlineData(SqlSchemaSource.Recorded)]
+        public void Sql_parameter_subscript_works_without_parentheses_and_keeps_alias_syntax(SqlSchemaSource source)
+        {
+            string path = NewPath("sql-param-subscript-" + source);
+            using (var db = new XodContext(path))
+            {
+                db.Insert(new DictRow { Map = new Dictionary<string, int> { ["seed"] = 1 } });
+                db.Flush();
+            }
+
+            using var db2 = new XodContext(path, null, new DatabaseOptions { SqlSchema = source });
+
+            var ignoreCase = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase) { ["abc"] = 99 };
+            var caseSensitive = new Dictionary<string, int> { ["abc"] = 7 };
+            var trIgnoreCase = StringComparer.Create(CultureInfo.GetCultureInfo("tr-TR"), CompareOptions.IgnoreCase);
+            var turkishMap = new Dictionary<string, int>(trIgnoreCase) { ["i"] = 11, ["\u0131"] = 22 };
+            var arr = new[] { 10, 20, 30 };
+
+            // Positional ?['key'] and named @m['key'] honour the parameter map's comparer.
+            var posRes = db2.Sql("SELECT ?['ABC'] AS Hit FROM DictRow", ignoreCase);
+            Assert.Equal("Hit", posRes.Columns[0].Name);
+            Assert.Equal(99L, posRes.Rows[0][0]);
+
+            var namedRes = db2.Sql("SELECT @m['ABC'] AS Hit, @cs['abc'] AS Exact, @cs['ABC'] AS Miss FROM DictRow",
+                new Dictionary<string, object> { ["m"] = ignoreCase, ["cs"] = caseSensitive });
+            Assert.Equal(99L, namedRes.Rows[0][0]);
+            Assert.Equal(7L, namedRes.Rows[0][1]);
+            Assert.Null(namedRes.Rows[0][2]);
+
+            // Culture comparer on a SQL parameter.
+            var trRes = db2.Sql("SELECT @tr['\u0130'] AS Dotted, @tr['I'] AS Dotless FROM DictRow",
+                new Dictionary<string, object> { ["tr"] = turkishMap });
+            Assert.Equal(11L, trRes.Rows[0][0]);
+            Assert.Equal(22L, trRes.Rows[0][1]);
+
+            // Array/list parameter subscripting (1-based in XOD SQL).
+            var arrPos = db2.Sql("SELECT ?[1], ?[3] FROM DictRow", arr, arr);
+            Assert.Equal(10L, arrPos.Rows[0][0]);
+            Assert.Equal(30L, arrPos.Rows[0][1]);
+
+            var arrNamed = db2.Sql("SELECT @a[2] FROM DictRow",
+                new Dictionary<string, object> { ["a"] = arr });
+            Assert.Equal(20L, arrNamed.Rows[0][0]);
+
+            // Explicit AS [Alias], double-quoted alias, and bare alias on parameters still return the parameter itself.
+            var aliasPos = db2.Sql("SELECT ? AS [BracketAlias], ? \"QuotedAlias\", ? BareAlias FROM DictRow",
+                ignoreCase, ignoreCase, ignoreCase);
+            Assert.Equal(new[] { "BracketAlias", "QuotedAlias", "BareAlias" }, aliasPos.Columns.Select(c => c.Name).ToArray());
+            for (int col = 0; col < 3; col++)
+            {
+                var mapVal = Assert.IsAssignableFrom<IReadOnlyDictionary<string, object>>(aliasPos.Rows[0][col]);
+                Assert.Equal(99L, mapVal["ABC"]);
+            }
+
+            var aliasNamed = db2.Sql("SELECT @m AS [NamedBracket], @m \"NamedQuoted\", @m NamedBare FROM DictRow",
+                new Dictionary<string, object> { ["m"] = ignoreCase });
+            Assert.Equal(new[] { "NamedBracket", "NamedQuoted", "NamedBare" }, aliasNamed.Columns.Select(c => c.Name).ToArray());
+            for (int col = 0; col < 3; col++)
+            {
+                var mapVal = Assert.IsAssignableFrom<IReadOnlyDictionary<string, object>>(aliasNamed.Rows[0][col]);
+                Assert.Equal(99L, mapVal["ABC"]);
+            }
+        }
     }
 }

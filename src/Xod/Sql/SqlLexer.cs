@@ -34,9 +34,9 @@ namespace Xod.Sql
 
     /// <summary>
     /// Splits a query into tokens (PLAN-045 sections 5 and 8). <c>"Name"</c> and <c>[Name]</c> are quoted names
-    /// (D6); a <c>[</c> right after an operand (a name, a closing bracket or parenthesis) is a subscript instead
-    /// (<c>Tags['k']</c>), so a bracketed alias needs <c>AS</c>. Comments are <c>--</c> to the line's end and
-    /// <c>/* ... */</c>.
+    /// (D6); a <c>[</c> right after an operand (a name, a parameter, a closing bracket or parenthesis) is a subscript
+    /// instead (<c>Tags['k']</c>, <c>@m['k']</c>, <c>?['k']</c>), so a bracketed alias needs <c>AS</c>. Comments are
+    /// <c>--</c> to the line's end and <c>/* ... */</c>.
     /// </summary>
     internal static class SqlLexer
     {
@@ -222,7 +222,7 @@ namespace Xod.Sql
         // A '[' after one of these is a subscript: an operand has just ended. A keyword that isn't reserved but is
         // always followed by an operand (ORDER BY [Name]) doesn't end one.
         private static bool EndsOperand(Token t) =>
-            t != null && (t.Kind == TokenKind.QuotedName || t.IsSymbol(")") || t.IsSymbol("]") ||
+            t != null && (t.Kind == TokenKind.QuotedName || t.Kind == TokenKind.Parameter || t.IsSymbol(")") || t.IsSymbol("]") ||
                           (t.Kind == TokenKind.Word && !Reserved.Contains(t.Text) && !LeadsOperand.Contains(t.Text)));
 
         private static readonly HashSet<string> LeadsOperand = new(StringComparer.OrdinalIgnoreCase)

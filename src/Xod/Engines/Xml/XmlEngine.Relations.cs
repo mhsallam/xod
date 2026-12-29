@@ -11,6 +11,36 @@ namespace Xod.Engines.Xml
 {
     public partial class XmlEngine
     {
+        // Whether the stored parent row lists childCode in any of its [Children] lists for childType (read-only).
+        private bool ParentListsChild(XElement parentRow, Type parentType, Type childType, string childCode)
+        {
+            XElement parentEntity = parentRow?.Element(parentType.Name);
+            if (parentEntity == null)
+                return false;
+
+            foreach (var pcp in propertyService.Properties(parentType.FullName)
+                .Where(s => s.CollectionItemType == childType && s.ReferenceType == PropertyReferenceType.Children))
+            {
+                if (parentEntity.Element(pcp.PropertyName)?.Elements().Any(s => s.Value == childCode) == true)
+                    return true;
+            }
+            return false;
+        }
+
+        /// <summary>
+        /// Checks read-only whether the parent row named by <paramref name="parentCode"/> lists
+        /// <paramref name="childCode"/> before opening the parent page to change it (ISS-234): a parent that does not
+        /// list the child leaves its raw XML page raw.
+        /// </summary>
+        private bool RemoveChildEntry(string parentCode, Type parentType, Type childType, string childCode)
+        {
+            if (string.IsNullOrEmpty(parentCode))
+                return false;
+            if (!ParentListsChild(GetRawData(parentCode), parentType, childType, childCode))
+                return false;
+            return RemoveChildEntry(RowToChange(parentCode), parentType, childType, childCode);
+        }
+
         /// <summary>
         /// Removes the entry naming <paramref name="childCode"/> from the parent row's lists of
         /// <paramref name="childType"/>, and saves the parent's page: the one place an entry leaves a parent's list.
@@ -177,13 +207,7 @@ namespace Xod.Engines.Xml
                     {
                         var pkVals = GetPrimaryValues(itemType, itm);
                         if (pkVals != null && pkVals.Count > 0)
-                        {
-                            var existing = GetRow(itemType, itm);
-                            if (existing?.Row != null)
-                            {
-                                refCode = $"{System.IO.Path.GetFileNameWithoutExtension(existing.Page.Path)}.{existing.Row.Attribute("code").Value}";
-                            }
-                        }
+                            refCode = ItemCodeByKeys(itemType, PopulateItemProperties(itemType, pkVals));
                     }
 
                     refCode ??= Create(childType, itm);
@@ -231,36 +255,16 @@ namespace Xod.Engines.Xml
             propertyService.Properties(childType.FullName).Any(s => s.IsPrimaryKey);
 
         // The code of the row a child of a [Children] list is: its stored row, found by its key (linked), else a row
-        // created for it.
+        // created for it. Routed through ItemCodeByKeys so indexed lookups leave raw XML pages raw and report stale
+        // indexes consistently (ISS-234).
         private string SetChildItem(Type type, object item, PropertyInfoItem prop, Dictionary<string, object> itemPrimarySets, out bool linked, bool lazyLoad = false, ReadWriteTrack writeTrack = null)
         {
             linked = true;
             if (itemPrimarySets != null && itemPrimarySets.Count > 0)
             {
-                var pkProps = propertyService.Properties(type.FullName).Where(s => s.IsPrimaryKey).ToList();
-                if (options.EnableIndexing && pkProps.Count > 0 && pkProps.Count == itemPrimarySets.Count)
-                {
-                    object example = PopulateItemProperties(type, itemPrimarySets);
-                    if (TryLookupByKey(type, example, out var pkCodes))
-                    {
-                        if (pkCodes.Count > 0)
-                        {
-                            return pkCodes.First();
-                        }
-                    }
-                }
-                else
-                {
-                    object refItem = SelectItemsByExample(type, PopulateItemProperties(type, itemPrimarySets)).FirstOrDefault();
-                    if (refItem != null)
-                    {
-                        XRow xRow = GetRow(type, refItem);
-                        if (xRow?.Row != null)
-                        {
-                            return $"{System.IO.Path.GetFileNameWithoutExtension(xRow.Page.Path)}.{xRow.Row.Attribute("code").Value}";
-                        }
-                    }
-                }
+                string existingCode = ItemCodeByKeys(type, PopulateItemProperties(type, itemPrimarySets));
+                if (existingCode != null)
+                    return existingCode;
             }
 
             linked = false;
@@ -380,8 +384,8 @@ namespace Xod.Engines.Xml
                         }
                     }
 
-                    XRow xParentRow = GetRow(effectivePropType, childParentItem);
-                    if (xParentRow?.Row != null)
+                    string parentCode = ItemCodeForRow(effectivePropType, childParentItem);
+                    if (parentCode != null)
                     {
                         // The list that pairs with this parent property (ISS-203): it was the parent's first list
                         // of the child's type.
@@ -390,7 +394,7 @@ namespace Xod.Engines.Xml
                                 ChildParentProperty(s, effectivePropType, type)?.PropertyName == prop.PropertyName);
                         writeTrack.Parent = new ReadWriteTrack
                         {
-                            Code = $"{xParentRow.Page.GetFileCode()}.{xParentRow.Row.Attribute("code").Value}",
+                            Code = parentCode,
                             Item = childParentItem,
                             Type = effectivePropType
                         };
@@ -398,63 +402,78 @@ namespace Xod.Engines.Xml
 
                         if (childrenProp != null)
                         {
-                            XElement xParent = xParentRow.Row.Element(effectivePropType.Name);
-                            var childPrimProps = GetPrimaryValues(type, item);
-                            bool parentChanged = false;
+                            // Read-only probe first: when the parent already lists this child code (e.g. a child
+                            // update that keeps its parent), leave the parent's raw XML page raw (ISS-234).
+                            XElement rawParentRow = GetRawData(parentCode);
+                            bool alreadyListed = rawParentRow?.Element(effectivePropType.Name)
+                                ?.Element(childrenProp.PropertyName)
+                                ?.Elements()
+                                .Any(s => s.Value == writeTrack.Code) == true;
 
-                            XElement childrenElement = xParent.Element(childrenProp.PropertyName);
-                            if (childrenElement == null)
+                            if (!alreadyListed)
                             {
-                                childrenElement = new XElement(
-                                    childrenProp.PropertyName,
-                                    new XAttribute("dataType", type.FullName),
-                                    new XAttribute("collType", childrenProp.TypeCategory == PropertyTypeCategory.Array ? "array" : "generic"),
-                                    new XAttribute("refType", "children"));
-                                xParent.Add(childrenElement);
-                            }
-
-                            // The parent's entry for this row is the one that names its code (ISS-135). It was found by
-                            // the child's key values, so a child type without a key matched the first entry and took its
-                            // place, and a keyed child whose key is taken took the listed child's entry before the key
-                            // check refused it.
-                            var xChild = childrenElement.Elements().FirstOrDefault(s => s.Value == writeTrack.Code);
-                            if (xChild == null && childPrimProps != null && childPrimProps.Count > 0)
-                            {
-                                var byKey = childrenElement.Elements().FirstOrDefault(s =>
+                                XRow xParentRow = RowToChange(parentCode);
+                                if (xParentRow?.Row != null)
                                 {
-                                    foreach (var childPrimProp in childPrimProps)
+                                    XElement xParent = xParentRow.Row.Element(effectivePropType.Name);
+                                    var childPrimProps = GetPrimaryValues(type, item);
+                                    bool parentChanged = false;
+
+                                    XElement childrenElement = xParent.Element(childrenProp.PropertyName);
+                                    if (childrenElement == null)
                                     {
-                                        if (!EntryKeyMatches(s.Attribute(childPrimProp.Key), childPrimProp.Value))
-                                            return false;
+                                        childrenElement = new XElement(
+                                            childrenProp.PropertyName,
+                                            new XAttribute("dataType", type.FullName),
+                                            new XAttribute("collType", childrenProp.TypeCategory == PropertyTypeCategory.Array ? "array" : "generic"),
+                                            new XAttribute("refType", "children"));
+                                        xParent.Add(childrenElement);
                                     }
-                                    return true;
-                                });
-                                // An entry with this child's key that names no row: a child deleted before its unlink
-                                // took it out of the list (2.0 and earlier left such entries). A key names one row, so
-                                // the entry is this child's now; left as it was, it hid the child from its parent
-                                // (review of TASK-063). An entry that names a row is left alone, and this row gets an
-                                // entry of its own: whether its key is taken is the key check's to decide, after the
-                                // write (its undo takes the entry out), not the entry's, whose key attributes an update
-                                // of the child alone doesn't write.
-                                if (byKey != null && !RowExists(byKey.Value))
-                                {
-                                    byKey.Value = writeTrack.Code;
-                                    parentChanged = true;
-                                    xChild = byKey;
+
+                                    // The parent's entry for this row is the one that names its code (ISS-135). It was found by
+                                    // the child's key values, so a child type without a key matched the first entry and took its
+                                    // place, and a keyed child whose key is taken took the listed child's entry before the key
+                                    // check refused it.
+                                    var xChild = childrenElement.Elements().FirstOrDefault(s => s.Value == writeTrack.Code);
+                                    if (xChild == null && childPrimProps != null && childPrimProps.Count > 0)
+                                    {
+                                        var byKey = childrenElement.Elements().FirstOrDefault(s =>
+                                        {
+                                            foreach (var childPrimProp in childPrimProps)
+                                            {
+                                                if (!EntryKeyMatches(s.Attribute(childPrimProp.Key), childPrimProp.Value))
+                                                    return false;
+                                            }
+                                            return true;
+                                        });
+                                        // An entry with this child's key that names no row: a child deleted before its unlink
+                                        // took it out of the list (2.0 and earlier left such entries). A key names one row, so
+                                        // the entry is this child's now; left as it was, it hid the child from its parent
+                                        // (review of TASK-063). An entry that names a row is left alone, and this row gets an
+                                        // entry of its own: whether its key is taken is the key check's to decide, after the
+                                        // write (its undo takes the entry out), not the entry's, whose key attributes an update
+                                        // of the child alone doesn't write.
+                                        if (byKey != null && !RowExists(byKey.Value))
+                                        {
+                                            byKey.Value = writeTrack.Code;
+                                            parentChanged = true;
+                                            xChild = byKey;
+                                        }
+                                    }
+
+                                    if (xChild == null)
+                                    {
+                                        xChild = new XElement(type.Name, writeTrack.Code);
+                                        foreach (var childPrimProp in childPrimProps)
+                                            xChild.Add(new XAttribute(childPrimProp.Key, EntryKeyText(childPrimProp.Value)));
+                                        childrenElement.Add(xChild);
+                                        parentChanged = true;
+                                    }
+
+                                    if (parentChanged)
+                                        ioService.Save(xParentRow.Page);
                                 }
                             }
-
-                            if (xChild == null)
-                            {
-                                xChild = new XElement(type.Name, writeTrack.Code);
-                                foreach (var childPrimProp in childPrimProps)
-                                    xChild.Add(new XAttribute(childPrimProp.Key, EntryKeyText(childPrimProp.Value)));
-                                childrenElement.Add(xChild);
-                                parentChanged = true;
-                            }
-
-                            if (parentChanged)
-                                ioService.Save(xParentRow.Page);
                         }
                     }
 
@@ -532,10 +551,9 @@ namespace Xod.Engines.Xml
         private Dictionary<string, string> ReferenceMap(Type type, Type propType, object propItem, PropertyInfoItem prop, XElement xItem, Dictionary<string, object> refKeySets)
         {
             Dictionary<string, string> mappingProps = null;
-            XRow xRow = GetRow(propType, propItem);
-            if (xRow?.Row != null)
+            string refCode = ItemCodeForRow(propType, propItem);
+            if (refCode != null)
             {
-                string refCode = $"{System.IO.Path.GetFileNameWithoutExtension(xRow.Page.Path)}.{xRow.Row.Attribute("code").Value}";
                 var xProp = xItem.Descendants(prop.PropertyName).FirstOrDefault();
                 if (xProp != null)
                 {

@@ -76,6 +76,11 @@ namespace Xod.Engines.Xml
                             tableStat.RowCount += cachedRowsInPage;
                             stats.TotalRowCount += cachedRowsInPage;
                         }
+                        else if (ioService.TryCountRowsInRawPage(pageFileName, out int rawRowsInPage))
+                        {
+                            tableStat.RowCount += rawRowsInPage;
+                            stats.TotalRowCount += rawRowsInPage;
+                        }
                         else
                         {
                             var pageFile = ioService.OpenFileOrCreate<TablePage>(pageFileName, openOnly: true);

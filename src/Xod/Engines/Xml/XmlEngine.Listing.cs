@@ -196,7 +196,7 @@ namespace Xod.Engines.Xml
 
                 string oldParentCode = StoredParentCode(type, xOldRow, relation);
                 if (oldParentCode != null && oldParentCode != StoredParentCode(type, xNewRow, relation))
-                    RemoveChildEntry(RowToChange(oldParentCode), relation.ParentType, type, itemCode);
+                    RemoveChildEntry(oldParentCode, relation.ParentType, type, itemCode);
             }
         }
 

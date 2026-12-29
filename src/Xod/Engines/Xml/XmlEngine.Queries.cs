@@ -955,88 +955,6 @@ namespace Xod.Engines.Xml
                     return ioService.OpenFileOrCreate<TablePage>(file, openOnly: true).Rows();
                 });
 
-        private XRow GetRow(Type type, object example)
-        {
-            if (type == null || example == null)
-                return null;
-
-            propertyService.LoadType(type);
-            var pkProps = propertyService.Properties(type.FullName).Where(s => s.IsPrimaryKey).ToList();
-            if (TryLookupByKey(type, example, out var pkCodes))
-            {
-                if (pkCodes.Count == 0)
-                    return null;
-
-                string docFileName = $"{type.FullName}.xtab";
-                XFile tableFile = ioService.OpenFileOrCreate(docFileName, type, openOnly: true);
-                if (tableFile != null)
-                {
-                    foreach (var code in pkCodes)
-                        return IndexedRow(type, tableFile, code);
-                }
-                return null;
-            }
-
-            object item = pkProps.Count > 0
-                ? FilterItemPrimaryProperties(type, example)
-                : FilterItemBaseProperties(type, example);
-
-            return GetRowByExampleObject(type, item);
-        }
-
-        private XRow GetRowByExampleObject(Type type, object item)
-        {
-            if (type == null || item == null)
-                return null;
-
-            string docFileName = $"{type.FullName}.xtab";
-            XFile tableFile = ioService.OpenFileOrCreate(docFileName, type, openOnly: true);
-            if (tableFile != null)
-            {
-                var result = new XRow();
-                var test = ExampleTestFor(type, item);
-
-                if (TryLookupCodesByProperties(type, item, test.Set, out var candidateCodes, out bool isFullyCovered))
-                {
-                    if (candidateCodes.Count == 0)
-                        return null;
-
-                    if (isFullyCovered)
-                    {
-                        foreach (var code in candidateCodes)
-                            return IndexedRow(type, tableFile, code);
-                        return null;
-                    }
-                }
-
-                foreach (var page in tableFile.Pages())
-                {
-                    ioService.RequirePage(tableFile, page.Attribute("file").Value);
-                    XFile pageFile = ioService.OpenFileOrCreate<TablePage>(page.Attribute("file").Value, openOnly: true);
-                    if (pageFile != null)
-                    {
-                        bool found = pageFile.Rows().Any(r =>
-                        {
-                            if (Matches(test, r.Elements().FirstOrDefault()))
-                            {
-                                result.Table = tableFile;
-                                result.Page = pageFile;
-                                result.Row = r;
-                                return true;
-                            }
-                            return false;
-                        });
-                        if (found) break;
-                    }
-                }
-
-                if (result.Row != null)
-                    return result;
-            }
-
-            return null;
-        }
-
         private XRowTree GetTree(Type type, object example)
         {
             if (type == null || example == null)
@@ -1222,6 +1140,102 @@ namespace Xod.Engines.Xml
                 }
             }
             return null;
+        }
+
+        /// <summary>
+        /// The item code (<c>page.row</c>) of the stored row matching <paramref name="example"/> by its primary key
+        /// properties (or base properties when the type has no primary key), leaving raw XML pages raw when indexed
+        /// (ISS-234).
+        /// </summary>
+        private string ItemCodeForRow(Type type, object example)
+        {
+            if (type == null || example == null)
+                return null;
+
+            propertyService.LoadType(type);
+            var pkProps = propertyService.Properties(type.FullName).Where(s => s.IsPrimaryKey).ToList();
+            object filtered = pkProps.Count > 0
+                ? FilterItemPrimaryProperties(type, example)
+                : FilterItemBaseProperties(type, example);
+            return ItemCodeByKeys(type, filtered);
+        }
+
+        /// <summary>
+        /// The item codes (<c>page.row</c>) of all stored rows matching <paramref name="example"/>, using the same
+        /// key-vs-base filter as <see cref="GetTree"/>. Uses indexes when available (verified via
+        /// <see cref="RowExists"/> or <see cref="IndexedRawRow"/>, leaving raw XML pages raw), and falls back to
+        /// <see cref="StoredRows"/> otherwise (ISS-234).
+        /// </summary>
+        private List<string> ItemCodesForExample(Type type, object example)
+        {
+            var codes = new List<string>();
+            if (type == null || example == null)
+                return codes;
+
+            propertyService.LoadType(type);
+            string docFileName = $"{type.FullName}.xtab";
+            XFile tableFile = ioService.OpenFileOrCreate(docFileName, type, openOnly: true);
+            if (tableFile == null)
+                return codes;
+
+            var pkProps = propertyService.Properties(type.FullName).Where(s => s.IsPrimaryKey).ToList();
+            if (TryLookupByKey(type, example, out var pkCodes))
+            {
+                foreach (var code in pkCodes)
+                {
+                    if (!RowExists(code))
+                        throw StaleIndex(type, code);
+                    codes.Add(code);
+                    return codes;
+                }
+                return codes;
+            }
+
+            object filtered = pkProps.Count > 0
+                ? FilterItemPrimaryProperties(type, example)
+                : FilterItemBaseProperties(type, example);
+
+            var test = ExampleTestFor(type, filtered);
+            if (test.Set.Count == 0)
+                return codes;
+
+            bool singleMatch = pkProps.Count > 0;
+            if (TryLookupCodesByProperties(type, filtered, test.Set, out var candidateCodes, out bool isFullyCovered))
+            {
+                foreach (var code in candidateCodes)
+                {
+                    if (isFullyCovered)
+                    {
+                        if (!RowExists(code))
+                            throw StaleIndex(type, code);
+                        codes.Add(code);
+                    }
+                    else
+                    {
+                        XElement rawRow = IndexedRawRow(type, code);
+                        if (Matches(test, rawRow.Elements().FirstOrDefault()))
+                            codes.Add(code);
+                    }
+                    if (singleMatch && codes.Count > 0)
+                        return codes;
+                }
+                return codes;
+            }
+
+            foreach (var (pageCode, row) in StoredRows(tableFile))
+            {
+                if (Matches(test, row.Elements().FirstOrDefault()))
+                {
+                    string rowCode = row.Attribute("code")?.Value;
+                    if (rowCode != null)
+                    {
+                        codes.Add($"{pageCode}.{rowCode}");
+                        if (singleMatch)
+                            return codes;
+                    }
+                }
+            }
+            return codes;
         }
 
         private object FilterItemProperties(Type type, object item, IEnumerable<string> filter)

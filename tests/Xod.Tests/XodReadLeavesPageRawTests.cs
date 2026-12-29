@@ -193,6 +193,35 @@ namespace Xod.Tests
             [Property(Cascade = CascadeOptions.Delete)] public RpNode Next { get; set; }
         }
 
+        // ISS-234 models: standalone target referenced by single reference (ReferenceMap) and plain list (ParseChildren),
+        // composite-key standalone row (ValidateUniqueAndPrimaryConstraints), and keyless indexed row (Delete fallback).
+        public class RpRefTarget
+        {
+            [PrimaryKey] public int Id { get; set; }
+            public string Name { get; set; }
+        }
+
+        public class RpRefHolder
+        {
+            [PrimaryKey] public int Id { get; set; }
+            public int PrimaryTargetId { get; set; }
+            [ForeignKey(nameof(PrimaryTargetId), nameof(RpRefTarget.Id))] public RpRefTarget PrimaryTarget { get; set; }
+            public List<RpRefTarget> ExtraTargets { get; set; }
+        }
+
+        public class RpCompositeRow
+        {
+            [PrimaryKey] public string Tenant { get; set; }
+            [PrimaryKey] public int Seq { get; set; }
+            public string Value { get; set; }
+        }
+
+        public class RpIndexedLog
+        {
+            [Property(Indexed = true)] public string Tag { get; set; }
+            public string Message { get; set; }
+        }
+
         private static void SeedCustomers(string path, string password = null, StorageFormat format = StorageFormat.Xml)
         {
             using var db = new XodContext(path, password, new DatabaseOptions
@@ -1001,6 +1030,225 @@ namespace Xod.Tests
             Assert.False((bool)pageHoldsRow.Invoke(io, new object[] { itemPage, "missing999", false })!);
             Assert.Empty(DocumentPages(db));
             Assert.Contains(itemPage, RawPages(db));
+        }
+
+        // ISS-234: GetStatistics must count non-full XML pages via TryCountRowsInRawPage just like Count does,
+        // leaving raw XML pages out of cachedFiles.
+        [Fact]
+        public void GetStatistics_leaves_non_full_xml_pages_raw()
+        {
+            string path = NewPath("iss234-getstats");
+            SeedCustomers(path);
+
+            using var db = new XodContext(path, null, new DatabaseOptions { EnableIndexing = true });
+            Assert.Empty(DocumentPages(db));
+
+            var stats = db.GetStatistics();
+            Assert.Equal(3, stats.TableCount);
+            Assert.Equal(3 + 6 + 12, stats.TotalRowCount);
+            Assert.Equal(3, stats.Tables.Single(t => t.TableName == typeof(RpCustomer).FullName).RowCount);
+            Assert.Equal(6, stats.Tables.Single(t => t.TableName == typeof(RpOrder).FullName).RowCount);
+            Assert.Equal(12, stats.Tables.Single(t => t.TableName == typeof(RpLine).FullName).RowCount);
+            Assert.Empty(DocumentPages(db));
+            Assert.NotEmpty(RawPages(db));
+        }
+
+        // ISS-234: ParseParent on a child update whose parent already lists it must check read-only first and leave
+        // the parent's raw XML page raw.
+        [Fact]
+        public void ParseParent_noop_child_update_leaves_parent_page_raw()
+        {
+            string path = NewPath("iss234-parseparent-noop");
+            using (var db = new XodContext(path, null, new DatabaseOptions { InitialCreate = true, EnableIndexing = true }))
+            {
+                db.Insert(new RpShelf
+                {
+                    Id = 1,
+                    Name = "S1",
+                    Books = new() { new RpBook { Code = "b1", Pad = "v1" } }
+                });
+            }
+
+            string shelfPage = PageContaining(path, nameof(RpShelf));
+
+            using (var db = new XodContext(path, null, new DatabaseOptions { EnableIndexing = true }))
+            {
+                Assert.Empty(DocumentPages(db));
+                Assert.True(db.Update(new RpBook { Code = "b1", RpShelfId = 1, Pad = "v2" }));
+                Assert.DoesNotContain(shelfPage, DocumentPages(db));
+            }
+
+            using (var db = new XodContext(path, null, new DatabaseOptions { EnableIndexing = true }))
+            {
+                var book = db.Find<RpBook>(b => b.Code == "b1");
+                Assert.Equal("v2", book.Pad);
+                Assert.Equal(1, book.RpShelfId);
+                var shelf = db.Find<RpShelf>(s => s.Id == 1, include: "*");
+                Assert.Equal(new[] { "b1" }, shelf.Books.Select(b => b.Code));
+            }
+        }
+
+        // ISS-234: RemoveFromParentElements must check read-only whether the parent actually lists the child before
+        // opening the parent page via RowToChange, so a miss leaves the parent's raw XML page raw.
+        [Fact]
+        public void RemoveFromParentElements_miss_leaves_parent_page_raw()
+        {
+            string path = NewPath("iss234-remove-parent-miss");
+            using (var db = new XodContext(path, null, new DatabaseOptions { InitialCreate = true, EnableIndexing = true }))
+            {
+                db.Insert(new RpShelf
+                {
+                    Id = 1,
+                    Name = "S1",
+                    Books = new()
+                    {
+                        new RpBook { Code = "b1", Pad = "one" },
+                        new RpBook { Code = "b2", Pad = "two" }
+                    }
+                });
+            }
+
+            string shelfPage = PageContaining(path, nameof(RpShelf));
+            string shelfPagePath = Path.Combine(Path.GetDirectoryName(path)!, shelfPage);
+
+            // Hand-remove b1 from S1's <Books> list so S1 no longer lists b1 while b1 still names S1.
+            var doc = XDocument.Load(shelfPagePath);
+            doc.Descendants(nameof(RpShelf)).Single()
+                .Element(nameof(RpShelf.Books))!.Elements()
+                .Single(e => e.Attribute("Code")?.Value == "b1")
+                .Remove();
+            doc.Save(shelfPagePath);
+
+            using (var db = new XodContext(path, null, new DatabaseOptions { EnableIndexing = true }))
+            {
+                Assert.Empty(DocumentPages(db));
+                Assert.True(db.Delete(new RpBook { Code = "b1" }));
+                Assert.DoesNotContain(shelfPage, DocumentPages(db));
+            }
+
+            using (var db = new XodContext(path, null, new DatabaseOptions { EnableIndexing = true }))
+            {
+                Assert.Null(db.Find<RpBook>(b => b.Code == "b1"));
+                Assert.NotNull(db.Find<RpBook>(b => b.Code == "b2"));
+            }
+        }
+
+        // ISS-234: SetChildItem's indexed branch must go through ItemCodeByKeys so a stale child index throws
+        // DatabaseFileException (StaleIndex) consistently instead of silently returning pkCodes.First() unchecked.
+        [Fact]
+        public void SetChildItem_stale_child_index_throws_DatabaseFileException()
+        {
+            string path = NewPath("iss234-setchild-stale");
+            using (var db = new XodContext(path, null, new DatabaseOptions { InitialCreate = true, EnableIndexing = true }))
+            {
+                db.Insert(new RpShelf { Id = 1, Name = "S1", Books = new() { new RpBook { Code = "b1" }, new RpBook { Code = "keep" } } });
+                db.Flush();
+            }
+
+            // Remove b1 from the book page on disk while leaving the .xidx index file intact (stale index).
+            string bookPage = PageContaining(path, nameof(RpBook));
+            string bookPagePath = Path.Combine(Path.GetDirectoryName(path)!, bookPage);
+            var doc = XDocument.Load(bookPagePath);
+            doc.Descendants("Row").Single(r => r.Element(nameof(RpBook))?.Element("Code")?.Value == "b1").Remove();
+            doc.Save(bookPagePath);
+
+            using (var db = new XodContext(path, null, new DatabaseOptions { EnableIndexing = true }))
+            {
+                var ex = Assert.Throws<DatabaseFileException>(() =>
+                    db.Insert(new RpShelf { Id = 2, Name = "S2", Books = new() { new RpBook { Code = "b1" } } }));
+                Assert.Contains("index", ex.Message, StringComparison.OrdinalIgnoreCase);
+            }
+        }
+
+        // ISS-234: ReferenceMap (single reference) and ParseChildren (plain list of keyed items) must resolve existing
+        // item codes via ItemCodeByKeys without promoting standalone target pages into cachedFiles.
+        [Fact]
+        public void ReferenceMap_and_ParseChildren_leave_referenced_standalone_page_raw()
+        {
+            string path = NewPath("iss234-refmap-parsechildren");
+            using (var db = new XodContext(path, null, new DatabaseOptions { InitialCreate = true, EnableIndexing = true }))
+            {
+                db.Insert(new RpRefTarget { Id = 1, Name = "T1" });
+                db.Insert(new RpRefTarget { Id = 2, Name = "T2" });
+                db.Insert(new RpRefTarget { Id = 3, Name = "T3" });
+            }
+
+            string targetPage = PageContaining(path, nameof(RpRefTarget));
+
+            using (var db = new XodContext(path, null, new DatabaseOptions { EnableIndexing = true }))
+            {
+                Assert.Empty(DocumentPages(db));
+                db.Insert(new RpRefHolder
+                {
+                    Id = 10,
+                    PrimaryTarget = new RpRefTarget { Id = 1 },
+                    ExtraTargets = new() { new RpRefTarget { Id = 2 }, new RpRefTarget { Id = 3 } }
+                });
+                Assert.DoesNotContain(targetPage, DocumentPages(db));
+            }
+
+            using (var db = new XodContext(path, null, new DatabaseOptions { EnableIndexing = true }))
+            {
+                var holder = db.Find<RpRefHolder>(h => h.Id == 10, include: "*");
+                Assert.Equal(1, holder.PrimaryTargetId);
+                Assert.Equal("T1", holder.PrimaryTarget.Name);
+                Assert.Equal(new[] { 2, 3 }, holder.ExtraTargets.Select(t => t.Id).OrderBy(id => id));
+            }
+        }
+
+        // ISS-234: ValidateUniqueAndPrimaryConstraints for composite primary keys must check existing codes via
+        // ItemCodeByKeys without promoting raw XML pages into cachedFiles.
+        [Fact]
+        public void Composite_primary_key_validation_leaves_existing_pages_raw()
+        {
+            string path = NewPath("iss234-composite-pk");
+            using (var db = new XodContext(path, null, new DatabaseOptions { InitialCreate = true, EnableIndexing = true }))
+            {
+                db.Insert(new RpCompositeRow { Tenant = "t1", Seq = 1, Value = "a" });
+            }
+
+            using (var db = new XodContext(path, null, new DatabaseOptions { EnableIndexing = true }))
+            {
+                Assert.Empty(DocumentPages(db));
+                db.Insert(new RpCompositeRow { Tenant = "t1", Seq = 2, Value = "b" });
+                Assert.Empty(DocumentPages(db));
+
+                Assert.Throws<ReservedPrimaryKeyException>(() =>
+                    db.Insert(new RpCompositeRow { Tenant = "t1", Seq = 1, Value = "dup" }));
+                Assert.Empty(DocumentPages(db));
+            }
+
+            using (var db = new XodContext(path, null, new DatabaseOptions { EnableIndexing = true }))
+                Assert.Equal(2, db.Count<RpCompositeRow>());
+        }
+
+        // ISS-234: Delete fallback on a keyless type with an indexed property must collect matching item codes via the
+        // index and delete them without promoting raw XML pages into cachedFiles.
+        [Fact]
+        public void Delete_keyless_indexed_row_leaves_pages_raw()
+        {
+            string path = NewPath("iss234-delete-keyless-idx");
+            using (var db = new XodContext(path, null, new DatabaseOptions { InitialCreate = true, EnableIndexing = true }))
+            {
+                db.Insert(new RpIndexedLog { Tag = "drop", Message = "m1" });
+                db.Insert(new RpIndexedLog { Tag = "drop", Message = "m2" });
+                db.Insert(new RpIndexedLog { Tag = "keep", Message = "m3" });
+            }
+
+            using (var db = new XodContext(path, null, new DatabaseOptions { EnableIndexing = true }))
+            {
+                Assert.Empty(DocumentPages(db));
+                Assert.True(db.Delete(new RpIndexedLog { Tag = "drop" }));
+                Assert.Empty(DocumentPages(db));
+                Assert.Equal(1, db.Count<RpIndexedLog>());
+            }
+
+            using (var db = new XodContext(path, null, new DatabaseOptions { EnableIndexing = true }))
+            {
+                var remaining = Assert.Single(db.Select<RpIndexedLog>());
+                Assert.Equal("keep", remaining.Tag);
+                Assert.Equal("m3", remaining.Message);
+            }
         }
     }
 }

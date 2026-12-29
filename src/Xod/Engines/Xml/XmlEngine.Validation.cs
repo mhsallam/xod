@@ -160,15 +160,10 @@ namespace Xod.Engines.Xml
                     var pkValues = GetPrimaryValues(type, item);
                     if (pkValues != null && pkValues.Count == primaryProps.Length)
                     {
-                        object example = PopulateItemProperties(type, pkValues);
-                        var existingRow = GetRow(type, example);
-                        if (existingRow?.Row != null)
+                        string existingCode = ItemCodeByKeys(type, PopulateItemProperties(type, pkValues));
+                        if (existingCode != null && existingCode != existingCodeToIgnore)
                         {
-                            string existingCode = $"{existingRow.Page.GetFileCode()}.{existingRow.Row.Attribute("code")?.Value}";
-                            if (existingCode != existingCodeToIgnore)
-                            {
-                                exceptionService.Throw(new ReservedPrimaryKeyException());
-                            }
+                            exceptionService.Throw(new ReservedPrimaryKeyException());
                         }
                     }
                 }
@@ -223,14 +218,10 @@ namespace Xod.Engines.Xml
                 else
                 {
                     var dict = new Dictionary<string, object> { [uniqueProp.PropertyName] = val };
-                    var existingRow = GetRowByExampleObject(type, PopulateItemProperties(type, dict));
-                    if (existingRow?.Row != null)
+                    string existingCode = ItemCodeByKeys(type, PopulateItemProperties(type, dict));
+                    if (existingCode != null && existingCode != existingCodeToIgnore)
                     {
-                        string existingCode = $"{existingRow.Page.GetFileCode()}.{existingRow.Row.Attribute("code")?.Value}";
-                        if (existingCode != existingCodeToIgnore)
-                        {
-                            exceptionService.Throw(new ReservedUniqueKeyException());
-                        }
+                        exceptionService.Throw(new ReservedUniqueKeyException());
                     }
                 }
             }

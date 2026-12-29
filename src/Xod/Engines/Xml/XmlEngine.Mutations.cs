@@ -882,22 +882,11 @@ namespace Xod.Engines.Xml
             string refCode = null;
             if (refKeySets != null)
             {
-                object refItem = null;
                 if (refKeySets.Count > 0)
-                {
-                    refItem = SelectItemsByExample(type, PopulateItemProperties(type, refKeySets)).FirstOrDefault();
-                }
+                    refCode = ItemCodeByKeys(type, PopulateItemProperties(type, refKeySets));
 
-                if (refItem != null)
-                {
-                    XRow xRow = GetRow(type, refItem);
-                    if (xRow?.Row != null)
-                        refCode = $"{System.IO.Path.GetFileNameWithoutExtension(xRow.Page.Path)}.{xRow.Row.Attribute("code").Value}";
-                }
-                else
-                {
+                if (refCode == null)
                     refCode = Create(type, item, false, writeTrack);
-                }
             }
 
             Dictionary<string, object> keyValues = GetPrimaryValues(type, item);
@@ -1064,13 +1053,7 @@ namespace Xod.Engines.Xml
                     // one cascade (ISS-130). Each was deleted on the page it was found on, and each cascaded child by
                     // example, so a child equal to another parent's went too (ISS-185). The statement's trigger is
                     // the caller's item, fired once.
-                    XRowTree rowTree = GetTree(type, item);
-                    var itemCodes = rowTree == null
-                        ? new List<string>()
-                        : rowTree.Rows
-                            .Where(m => m.Page != null && m.Row.Attribute("code") != null)
-                            .Select(m => $"{m.Page.GetFileCode()}.{m.Row.Attribute("code").Value}")
-                            .ToList();
+                    var itemCodes = ItemCodesForExample(type, item);
                     foreach (var itemCode in itemCodes)
                     {
                         if (DeleteByItemCode(type, itemCode, isCascade, ownTrigger: false))
@@ -1414,11 +1397,11 @@ namespace Xod.Engines.Xml
             foreach (var relation in ListingRelations(type))
             {
                 string parentCode = StoredParentCode(type, rawRow, relation);
-                if (parentCode != null && RemoveChildEntry(RowToChange(parentCode), relation.ParentType, type, itemCode))
+                if (parentCode != null && RemoveChildEntry(parentCode, relation.ParentType, type, itemCode))
                     continue;
                 string byKeysCode = ParentCodeByStoredKeys(type, rawRow, relation);
                 if (byKeysCode != null && byKeysCode != parentCode)
-                    RemoveChildEntry(RowToChange(byKeysCode), relation.ParentType, type, itemCode);
+                    RemoveChildEntry(byKeysCode, relation.ParentType, type, itemCode);
             }
         }
     }
